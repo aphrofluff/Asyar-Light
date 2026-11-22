@@ -3,44 +3,32 @@
 .idea/
 *.swp
 *.swo
+.vscode/Asyar-Project.code-workspace
 
-# Workspace dependencies
+# Tooling
 node_modules/
 .pnpm-store/
 
-# Only the workspace root lockfile is real; nested ones are stray artifacts of
-# running install inside a package directory.
-pnpm-lock.yaml
-!/pnpm-lock.yaml
-
-# Local-only agent & assistant configs/scratchpads — never tracked, anywhere in the tree
-.claude/
-.superpowers/
-docs/superpowers/
-.remember/
-# Third-party skill installed via `npx skills add` (cloudflare/security-audit-skill)
-.agents/skills/security-audit/
-skills-lock.json
-
-# Dogfood extensions live in their own repos; setup.mjs clones them here
-/extensions/
-
-# Browser companions live in their own repos; developed here, extracted later.
-/browser-companions/
-
-# Build artifacts (subpackages have their own .gitignore too — this is belt + suspenders)
-dist/
-build/
-build-backup/
-.svelte-kit/
+# Build output
 target/
+build/
+
+# Benchmark runs
+benchmarks/windows/results/
 
 # Logs
 *.log
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
 pnpm-debug.log*
+
+# Local-only agent & assistant configs/scratchpads
+.claude/
+.superpowers/
+.remember/
+skills-lock.json
+.agents/*
+!.agents/skills/
+!.agents/rules/
 
 # Ephemeral PR drafts and review notes
 .pr-draft*
@@ -53,7 +41,3 @@ pr-draft*
 .env
 .env.local
 .env.*.local
-.vscode/Asyar-Project.code-workspace
-.agents/*
-!.agents/skills/
-!.agents/rules/

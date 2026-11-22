@@ -1,31 +1,24 @@
 # asyar-launcher
 
-This is the desktop application package inside the [Asyar monorepo](../README.md).
+The Asyar Light app: a Cargo workspace whose root package builds `asyar.exe`.
 
-For features, install instructions, screenshots, and the full project overview, see the **[root README](../README.md)**. For architecture and developer documentation, see **[../docs/](../docs/)**.
+| Path                      | Contents                                                      |
+| ------------------------- | ------------------------------------------------------------- |
+| `src/main.rs`             | Startup, app state, show/hide, hotkey, tray, UI callbacks     |
+| `src/search.rs`           | Ranking apps and built-in commands; usage history             |
+| `src/apps.rs`             | Start-menu discovery (`shell:AppsFolder`) and icon rendering  |
+| `src/calc.rs`             | Exchange-rate cache and download                              |
+| `src/hotkey.rs`           | Recording and parsing the global hotkey                       |
+| `src/settings.rs`         | Preferences and the profile folder                            |
+| `src/win.rs`              | Win32 helpers: window style, clipboard, launching, login item |
+| `ui/app.slint`            | The window (search view and settings view)                    |
+| `crates/asyar-calculator` | Math, units, dates, time zones and currency (no I/O)          |
+| `crates/asyar-search`     | Tiered fuzzy ranking                                          |
 
-## Local commands (run from inside this directory)
-
-| Command            | What it does                                                       |
-| ------------------ | ------------------------------------------------------------------ |
-| `pnpm tauri dev`   | Start the launcher in development mode (SDK must already be built) |
-| `pnpm tauri build` | Production build                                                   |
-| `pnpm run check`   | Run svelte-check on the launcher                                   |
-| `pnpm run test`    | Run launcher vitest suite                                          |
-
-Most workflows are easier from the **monorepo root** using the orchestration scripts:
-
-```bash
-# from monorepo root
-pnpm dev          # builds SDK once, then runs Tauri dev with SDK watch
-pnpm build        # full release build (cleans + builds SDK + Tauri build)
-pnpm check        # asyar doctor + svelte-check
+```powershell
+$env:ASYAR_LIGHT_PROFILE = 'dev'   # optional: use a throwaway profile
+cargo run                          # debug build
+cargo build --release              # target\release\asyar.exe
+cargo test --workspace             # unit tests
+cargo test --workspace -- --ignored  # also hit the real Start menu and rate services
 ```
-
-## Release process
-
-The launcher's tag-based release flow is documented at **[../RELEASING.md](../RELEASING.md)** (which also covers SDK releases). A local stub `RELEASING.md` here points to it.
-
-## License
-
-AGPL-3.0 — see the [root LICENSE](../LICENSE).

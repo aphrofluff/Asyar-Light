@@ -1,24 +1,16 @@
 {
-  "name": "asyar",
+  "name": "asyar-light",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.2.0",
   "packageManager": "pnpm@10.26.0",
   "scripts": {
-    "setup": "node setup.mjs",
-    "dev": "node scripts/dev.mjs",
-    "build": "node scripts/build.mjs",
-    "build:all": "node scripts/build-all.mjs",
-    "check": "node scripts/check.mjs",
+    "dev": "cargo run --manifest-path asyar-launcher/Cargo.toml",
+    "build": "cargo build --release --manifest-path asyar-launcher/Cargo.toml",
     "check:ci": "node scripts/check-ci.mjs",
-    "check:ci:frontend": "node scripts/check-ci.mjs --frontend",
     "check:ci:rust": "node scripts/check-ci.mjs --rust",
-    "check:ci:changed": "node scripts/check-ci.mjs --changed",
-    "check:design": "node scripts/check-design.mjs",
-    "gen:all": "pnpm --filter asyar run gen:all && pnpm --filter asyar-sdk run gen:all",
-    "format": "prettier --write .",
+    "check:ci:docs": "node scripts/check-ci.mjs --docs",
+    "format": "prettier --write . && cargo fmt --all --manifest-path asyar-launcher/Cargo.toml",
     "format:check": "prettier --check .",
-    "test:setup": "node --test scripts/setup-version.test.mjs",
-    "release:sdk": "pnpm --filter asyar-sdk run release",
     "prepare": "husky"
   },
   "engines": {
@@ -26,11 +18,8 @@
     "pnpm": ">=10.26"
   },
   "devDependencies": {
-    "@testing-library/svelte": "^5.3.1",
     "husky": "^9.1.7",
     "lint-staged": "^17.0.8",
-    "prettier": "^3.9.4",
-    "prettier-plugin-svelte": "^4.1.1",
-    "semver": "^7.6.0"
+    "prettier": "^3.9.4"
   }
 }

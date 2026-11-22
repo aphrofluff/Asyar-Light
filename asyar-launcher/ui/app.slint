@@ -1,0 +1,1400 @@
+// Asyar Light: one window, two views (search and settings).
+//
+// Design rules. Keep them when you edit this file:
+//   * Search opens as just a bar and grows to at most five results.
+//     Settings use their own full-height frame.
+//   * Layout sizes come from `Metrics` and sit on a 4px grid, so they land on
+//     whole pixels at 100, 125, 150 and 175% scaling. Hairlines are `1phx`:
+//     one device pixel at any scale, never one in some places and two in others.
+//   * Search height follows the visible rows, including section labels.
+//   * Colours come from `Theme`. Text is `fg` or `fg-muted`, with `warn` and
+//     `danger` for problems and `accent` for the live state; every pairing in
+//     use meets WCAG AA (4.5:1 for text, 3:1 for the marks that carry state).
+//     `line` and `line-strong` are decoration only.
+//   * The accent marks what is live: the selection's marker, focus, a
+//     switch that is on.
+//   * One icon column (starting at `Metrics.gutter`) and one text column
+//     (starting at `Metrics.text-x`) are shared by the bar, every row and the
+//     settings form, so nothing drifts. Everything reads from the left.
+//   * Type scale: 32 (a lone answer), 24 (an answer among results), 18 (the
+//     bar), 15 (content), 13 (supporting), 12 (section labels), 11 (key caps).
+//   * Supporting lines are captions, not sentences: no full stop at the end.
+
+export enum RowKind {
+    /// An app or command: one line.
+    result,
+    /// A calculator answer among other results: the value is the headline.
+    answer,
+    /// A calculator answer with the list to itself: the same card, larger,
+    /// with the question over the value.
+    hero,
+    /// Something to deal with, such as a hotkey that is not working. Selectable.
+    notice,
+    /// A message with the list to itself, such as "No results". Not selectable.
+    note,
+    /// Nothing typed and nothing used yet: examples to try. Not selectable.
+    welcome,
+}
+
+export enum Tone { neutral, good, warn, bad }
+
+export struct Row {
+    kind: RowKind,
+    title: string,
+    /// The unit of an answer ("EUR", "cm"), set apart from its number.
+    unit: string,
+    /// What a lone answer answers ("120 USD to EUR"), shown over it.
+    expression: string,
+    subtitle: string,
+    /// Muted label on the right, e.g. "Command".
+    tag: string,
+    /// Section label drawn above the row; empty when the row continues a section.
+    header: string,
+    icon: image,
+    has-icon: bool,
+    glyph: string,
+}
+
+export global Theme {
+    in-out property <bool> dark: false;
+    /// "Segoe Fluent Icons" on Windows 11, "Segoe MDL2 Assets" before that.
+    in property <string> icon-font: "Segoe MDL2 Assets";
+    /// "Segoe UI Variable Text" on Windows 11, "Segoe UI" before that.
+    in property <string> text-font: "Segoe UI";
+    /// For 18px and up: "Segoe UI Variable Display" on Windows 11.
+    in property <string> display-font: "Segoe UI";
+
+    out property <color> bg: dark ? #1c1d21 : #fbfbfc;
+    out property <color> fg: dark ? #f2f3f5 : #1a1b1f;
+    out property <color> fg-muted: dark ? #a6a8b2 : #5b5d68;
+    out property <color> line: dark ? #2e2f36 : #e7e8ec;
+    out property <color> line-strong: dark ? #3d3e46 : #d3d5db;
+    /// Behind the settings cards: a tone down from `bg`, so the cards lift off it.
+    out property <color> page: dark ? #18191c : #f3f3f5;
+    out property <color> card-edge: dark ? #2e2f36 : #e3e4e8;
+    /// Edges that have to be seen to use a control: 3:1 on `bg`.
+    out property <color> outline: dark ? #73757f : #80828c;
+    out property <color> accent: dark ? #82aaff : #2456d8;
+    out property <color> accent-soft: dark ? #82aaff2e : #2456d81f;
+    out property <color> on-accent: dark ? #14161b : #ffffff;
+    /// Something needs attention but still works.
+    out property <color> warn: dark ? #f2b866 : #8f5200;
+    // Icon tiles are opaque, so they look the same on a selected row as on a plain one.
+    out property <color> tile: dark ? #303136 : #ebebed;
+    out property <color> tile-accent: dark ? #2e3a56 : #dfe6f9;
+    out property <color> tile-warn: dark ? #4b3f2c : #f1e4d2;
+    /// Something entered is not valid. The Windows "critical" colours.
+    out property <color> danger: dark ? #ff99a4 : #c42b1c;
+
+    // Fills are the text colour at low opacity, so they sit on any surface.
+    // The selected row's is light: the accent marker does the pointing, and
+    // a grey strong enough to do it alone reads as a slab.
+    out property <color> fill-hover: dark ? #ffffff0b : #00000008;
+    out property <color> fill-selected: dark ? #ffffff17 : #00000012;
+    out property <color> fill-control: dark ? #ffffff0d : #0000000a;
+    out property <color> fill-control-hover: dark ? #ffffff17 : #00000012;
+    out property <color> fill-pressed: dark ? #ffffff08 : #00000018;
+    out property <color> fill-raised: dark ? #ffffff24 : #ffffff;
+    out property <color> fill-key: dark ? #ffffff14 : #0000000f;
+    /// A group of settings: a step up from the page.
+    out property <color> fill-card: dark ? #ffffff08 : #ffffff;
+    /// Somewhere to type: a step down from the page, where a button is a step up.
+    out property <color> fill-field: dark ? #00000052 : #ffffff;
+}
+
+export global Metrics {
+    out property <length> width: 720px;
+    /// Window edge to the icon column.
+    out property <length> gutter: 20px;
+    /// Window edge to rows and cards, so a selection has room to breathe.
+    out property <length> inset: 8px;
+    /// Icons are drawn at a size Windows ships at every common scale:
+    /// 32, 40, 48 and 64 device pixels at 100, 125, 150 and 200%.
+    out property <length> icon: 32px;
+    /// Window edge to the text column: gutter + icon + 12px.
+    out property <length> text-x: 64px;
+    out property <length> bar: 60px;
+    out property <length> row: 48px;
+    /// An answer or a notice. With its label it takes the room of two rows
+    /// (28 + 68 = 2 x 48), which is what makes mixed lists end on a whole row.
+    out property <length> tall-row: 68px;
+    /// A lone answer. With its label it takes the room of four rows (28 + 164).
+    out property <length> hero-row: 164px;
+    out property <length> header: 28px;
+    /// The body, between the bar and the footer: for the list, its insets,
+    /// one section label and eight rows. The settings form fits the same space.
+    out property <length> body: 428px;
+    out property <length> footer: 40px;
+    /// A setting with a caption under its label, and one without.
+    out property <length> setting-row: 52px;
+    out property <length> setting-row-short: 44px;
+    out property <length> control: 32px;
+    /// The Windows 11 control radius, used for everything with a corner.
+    out property <length> radius: 4px;
+}
+
+component Icon inherits Text {
+    font-family: Theme.icon-font;
+    font-size: 16px;
+    color: Theme.fg-muted;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+component Divider inherits Rectangle {
+    height: 1phx;
+    background: Theme.line;
+}
+
+component SectionLabel inherits Text {
+    font-size: 12px;
+    font-weight: 600;
+    color: Theme.fg-muted;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+
+/// The stand-in for an app icon: a glyph on a soft square.
+component Tile inherits Rectangle {
+    in property <string> glyph;
+    in property <RowKind> kind;
+    property <bool> answer: root.kind == RowKind.answer || root.kind == RowKind.hero;
+    width: Metrics.icon;
+    height: Metrics.icon;
+    border-radius: Metrics.radius;
+    background: root.answer ? Theme.tile-accent : (root.kind == RowKind.notice ? Theme.tile-warn : Theme.tile);
+    Icon {
+        text: root.glyph;
+        color: root.answer ? Theme.accent : (root.kind == RowKind.notice ? Theme.warn : Theme.fg);
+    }
+}
+
+component KeyCap inherits Rectangle {
+    in property <string> label;
+    // A comma on its own is a speck at this size and hangs below the middle:
+    // draw it larger and lifted to where a key's legend is expected.
+    property <bool> speck: root.label == "," || root.label == ".";
+    height: 20px;
+    width: max(20px, cap.preferred-width + 10px);
+    border-radius: Metrics.radius;
+    border-width: 1phx;
+    border-color: Theme.line-strong;
+    background: Theme.fill-key;
+    cap := Text {
+        y: (parent.height - self.height) / 2 - (root.speck ? 4px : 0px);
+        text: root.label;
+        font-size: root.speck ? 16px : 11px;
+        font-weight: 600;
+        color: Theme.fg-muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// Drawn 3px outside the control it belongs to. Callers pass that control's size.
+component FocusRing inherits Rectangle {
+    in property <bool> shown;
+    /// The control is busy: it keeps the focus, but the ring stops calling for it.
+    in property <bool> quiet;
+    in property <length> radius: Metrics.radius;
+    in property <length> around-width;
+    in property <length> around-height;
+    x: -3px;
+    y: -3px;
+    width: root.around-width + 6px;
+    height: root.around-height + 6px;
+    border-radius: root.radius + 3px;
+    border-width: 2px;
+    border-color: root.quiet ? Theme.outline : Theme.accent;
+    visible: root.shown;
+}
+
+/// "Open app [Enter]": what a key does. Clicking it does the same thing.
+component Hint inherits Rectangle {
+    in property <string> label;
+    in property <[string]> keys;
+    in property <bool> strong;
+    callback clicked;
+    // Room around the content for the hover fill. Callers place hints edge
+    // to edge and allow for this, so the content itself sits on the grid.
+    out property <length> pad: 8px;
+    width: content.preferred-width + 2 * root.pad;
+    border-radius: Metrics.radius;
+    background: touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-control-hover : transparent);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.clicked();
+    }
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    content := HorizontalLayout {
+        x: root.pad;
+        width: self.preferred-width;
+        spacing: 6px;
+        Text {
+            text: root.label;
+            font-size: 13px;
+            color: root.strong ? Theme.fg : Theme.fg-muted;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 3px;
+            for key in root.keys: VerticalLayout {
+                alignment: center;
+                KeyCap {
+                    label: key;
+                }
+            }
+        }
+    }
+}
+
+/// Where the visible part sits in the whole. `position` and `share` are 0 to
+/// 1; the thumb runs in the middle of the inset, between `top` and `bottom`.
+component Thumb inherits Rectangle {
+    in property <float> position;
+    in property <float> share;
+    in property <length> top;
+    in property <length> bottom;
+    property <length> track: root.bottom - root.top;
+    property <length> length: max(24px, root.track * root.share);
+    y: root.top + (root.track - root.length) * root.position;
+    width: 2px;
+    height: root.length;
+    border-radius: 1px;
+    background: Theme.outline;
+}
+
+/// An answer's number, with its unit set apart in a quieter voice.
+component Value inherits HorizontalLayout {
+    in property <string> number;
+    in property <string> unit;
+    in property <length> size: 24px;
+    spacing: root.size / 4;
+    Text {
+        horizontal-stretch: 0;
+        text: root.number;
+        color: Theme.fg;
+        font-family: Theme.display-font;
+        font-size: root.size;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if root.unit != "": Text {
+        horizontal-stretch: 0;
+        text: root.unit;
+        color: Theme.fg-muted;
+        font-family: Theme.display-font;
+        font-size: root.size;
+        font-weight: 400;
+        vertical-alignment: center;
+    }
+}
+
+component ResultRow inherits Rectangle {
+    in property <Row> data;
+    in property <bool> is-selected;
+    callback clicked;
+
+    property <bool> hero: root.data.kind == RowKind.hero;
+    property <bool> answer: root.hero || root.data.kind == RowKind.answer;
+    property <bool> tall: root.data.kind != RowKind.result;
+    property <length> label-height: root.data.header != "" ? Metrics.header : 0px;
+    height: root.label-height + (root.hero ? Metrics.hero-row : (root.tall ? Metrics.tall-row : Metrics.row));
+
+    if root.data.header != "": SectionLabel {
+        x: Metrics.gutter - Metrics.inset;
+        y: 4px;
+        height: Metrics.header - 4px;
+        text: root.data.header;
+    }
+
+    Rectangle {
+        y: root.label-height;
+        height: parent.height - root.label-height;
+        border-radius: Metrics.radius;
+        background: root.is-selected ? Theme.fill-selected : (touch.has-hover ? Theme.fill-hover : transparent);
+        accessible-role: list-item;
+        accessible-label: (root.hero && root.data.expression != "" ? root.data.expression + ": " : "") + root.data.title + (root.data.unit == "" ? "" : " " + root.data.unit) + (root.data.subtitle == "" ? "" : ", " + root.data.subtitle);
+        accessible-item-selected: root.is-selected;
+
+        touch := TouchArea {
+            clicked => {
+                root.clicked();
+            }
+        }
+
+        // The one accent in the view: a marker on the selected row.
+        if root.is-selected: Rectangle {
+            x: 0;
+            width: 4px;
+            height: root.hero ? 40px : (root.tall ? 24px : 16px);
+            border-radius: 2px;
+            background: Theme.accent;
+        }
+
+        HorizontalLayout {
+            padding-left: Metrics.gutter - Metrics.inset;
+            padding-right: Metrics.gutter - Metrics.inset;
+            spacing: Metrics.text-x - Metrics.gutter - Metrics.icon;
+            VerticalLayout {
+                alignment: center;
+                if root.data.has-icon: Image {
+                    source: root.data.icon;
+                    width: Metrics.icon;
+                    height: Metrics.icon;
+                    image-rendering: smooth;
+                }
+                if !root.data.has-icon: Tile {
+                    glyph: root.data.glyph;
+                    kind: root.data.kind;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: root.hero ? 6px : 2px;
+                horizontal-stretch: 1;
+                // Alone, an answer has room to say what it answers.
+                if root.hero && root.data.expression != "": Text {
+                    text: root.data.expression;
+                    color: Theme.fg-muted;
+                    font-size: 15px;
+                    overflow: elide;
+                }
+                if root.answer: HorizontalLayout {
+                    Value {
+                        number: root.data.title;
+                        unit: root.data.unit;
+                        size: root.hero ? 32px : 24px;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+                if !root.answer: Text {
+                    text: root.data.title;
+                    color: Theme.fg;
+                    font-size: 15px;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                if root.data.subtitle != "": Text {
+                    text: root.data.subtitle;
+                    color: Theme.fg-muted;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+            }
+
+            if root.data.tag != "": Text {
+                text: root.data.tag;
+                color: Theme.fg-muted;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+/// A message with the list to itself: nothing found, or still looking.
+component NoteStage inherits Rectangle {
+    in property <Row> data;
+    accessible-role: text;
+    accessible-label: root.data.title + ", " + root.data.subtitle;
+    VerticalLayout {
+        alignment: center;
+        padding-left: Metrics.gutter;
+        padding-right: Metrics.gutter;
+        spacing: 8px;
+        if root.data.glyph != "": Icon {
+            height: 32px;
+            text: root.data.glyph;
+            font-size: 24px;
+        }
+        Text {
+            text: root.data.title;
+            color: Theme.fg;
+            font-size: 15px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.data.subtitle;
+            color: Theme.fg-muted;
+            font-size: 13px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+/// Something to try. Clicking it types it.
+component Chip inherits Rectangle {
+    in property <string> text;
+    /// Chosen with the arrow keys; Enter will type it.
+    in property <bool> current;
+    callback clicked;
+    height: Metrics.control;
+    width: label.preferred-width + 24px;
+    border-radius: Metrics.radius;
+    border-width: root.current ? 2px : 1phx;
+    border-color: root.current ? Theme.accent : Theme.line-strong;
+    background: touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-control-hover : Theme.fill-control);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    label := Text {
+        text: root.text;
+        font-size: 13px;
+        color: Theme.fg;
+    }
+}
+
+/// Nothing typed and no history yet. The one thing a newcomer has to learn
+/// is how to get back here, so that comes first; then what can be typed.
+component WelcomeStage inherits Rectangle {
+    in property <[string]> hotkey;
+    in property <[string]> examples;
+    /// The example chosen with the arrow keys, or -1.
+    in property <int> current: -1;
+    callback try(string);
+    VerticalLayout {
+        alignment: center;
+        spacing: 28px;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            Text {
+                text: "Open Asyar Light from anywhere with";
+                color: Theme.fg;
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+
+            HorizontalLayout {
+                spacing: 3px;
+                for key in root.hotkey: VerticalLayout {
+                    alignment: center;
+                    KeyCap {
+                        label: key;
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 12px;
+            Text {
+                text: "Type an app name, or try";
+                color: Theme.fg-muted;
+                font-size: 13px;
+                horizontal-alignment: center;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                for example[i] in root.examples: Chip {
+                    text: example;
+                    current: i == root.current;
+                    clicked => {
+                        root.try(example);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Settings controls. Each is `Metrics.control` tall (the Windows 11
+// --- control height), takes Tab focus and works from the keyboard.
+
+component PushButton inherits Rectangle {
+    in property <string> text;
+    /// Off while the thing it starts is still running.
+    in property <bool> enabled: true;
+    callback clicked;
+    height: Metrics.control;
+    width: max(88px, label.preferred-width + 24px);
+    border-radius: Metrics.radius;
+    border-width: 1phx;
+    border-color: Theme.line-strong;
+    background: !root.enabled ? transparent : (touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-control-hover : Theme.fill-control));
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.clicked();
+    }
+    focus := FocusScope {
+        x: 0;
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    label := Text {
+        text: root.text;
+        font-size: 13px;
+        color: root.enabled ? Theme.fg : Theme.fg-muted;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+
+    FocusRing {
+        shown: focus.has-focus;
+        quiet: !root.enabled;
+        around-width: parent.width;
+        around-height: parent.height;
+    }
+}
+
+component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    callback clicked;
+    width: Metrics.icon;
+    height: Metrics.icon;
+    border-radius: Metrics.radius;
+    background: touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-control-hover : transparent);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.clicked();
+    }
+    focus := FocusScope {
+        x: 0;
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Icon {
+        text: root.glyph;
+        color: Theme.fg;
+    }
+
+    FocusRing {
+        shown: focus.has-focus;
+        around-width: parent.width;
+        around-height: parent.height;
+    }
+}
+
+component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    in property <string> label;
+    callback toggled(bool);
+    width: 40px;
+    height: Metrics.control;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        root.flip();
+    }
+    function flip() {
+        root.checked = !root.checked;
+        root.toggled(root.checked);
+    }
+    focus := FocusScope {
+        x: 0;
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.flip();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.flip();
+        }
+    }
+
+    track := Rectangle {
+        height: 20px;
+        border-radius: 10px;
+        border-width: root.checked ? 0px : 1px;
+        border-color: Theme.outline;
+        background: root.checked ? Theme.accent : (touch.has-hover ? Theme.fill-control-hover : transparent);
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 4px : 4px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: root.checked ? Theme.on-accent : Theme.fg-muted;
+            animate x {
+                duration: 120ms;
+                easing: ease-out;
+            }
+        }
+
+        FocusRing {
+            shown: focus.has-focus;
+            around-width: parent.width;
+            around-height: parent.height;
+            radius: 10px;
+        }
+    }
+}
+
+/// Two or three mutually exclusive choices, all visible at once.
+component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current;
+    in property <string> label;
+    callback picked(int);
+    property <length> gap: 2px;
+    height: Metrics.control;
+    width: 264px;
+    border-radius: Metrics.radius;
+    background: Theme.fill-control;
+    accessible-role: groupbox;
+    accessible-label: root.label;
+    function pick(index: int) {
+        if (index != root.current && index >= 0 && index < root.options.length) {
+            root.current = index;
+            root.picked(index);
+        }
+    }
+    focus := FocusScope {
+        x: 0;
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) {
+                root.pick(root.current - 1);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.pick(root.current + 1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    HorizontalLayout {
+        padding: root.gap;
+        spacing: root.gap;
+        for option[i] in root.options: Rectangle {
+            // Every segment the same width, whatever its label.
+            width: (root.width - root.gap * (root.options.length + 1)) / root.options.length;
+            border-radius: Metrics.radius - root.gap;
+            background: i == root.current ? Theme.fill-raised : (segment.has-hover ? Theme.fill-hover : transparent);
+            border-width: i == root.current && !Theme.dark ? 1phx : 0px;
+            border-color: Theme.line-strong;
+            accessible-role: radio-button;
+            accessible-label: option;
+            accessible-checkable: true;
+            accessible-checked: i == root.current;
+            accessible-action-default => {
+                root.pick(i);
+            }
+            segment := TouchArea {
+                clicked => {
+                    root.pick(i);
+                }
+            }
+
+            Text {
+                text: option;
+                font-size: 13px;
+                // Weight as well as colour, so the choice does not rest on contrast alone.
+                font-weight: i == root.current ? 600 : 400;
+                color: i == root.current ? Theme.fg : Theme.fg-muted;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    FocusRing {
+        shown: focus.has-focus;
+        around-width: parent.width;
+        around-height: parent.height;
+    }
+}
+
+/// A short code such as a currency. A well to type into: darker than the
+/// card it sits on where a button is lighter, with an edge that can be seen.
+component CodeField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <bool> invalid;
+    in property <string> label;
+    callback edited(string);
+    height: Metrics.control;
+    width: 80px;
+    border-radius: Metrics.radius;
+    background: Theme.fill-field;
+    border-width: root.invalid ? 2px : 1phx;
+    border-color: root.invalid ? Theme.danger : Theme.outline;
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        single-line: true;
+        font-size: 13px;
+        color: Theme.fg;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.fg;
+        vertical-alignment: center;
+        accessible-role: text-input;
+        accessible-label: root.label;
+        edited => {
+            root.edited(self.text);
+        }
+    }
+
+    // Focus the Windows way: a heavier accent edge along the bottom.
+    if input.has-focus && !root.invalid: Rectangle {
+        x: Metrics.radius / 2;
+        y: parent.height - self.height;
+        width: parent.width - Metrics.radius;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+}
+
+/// One setting: what it is on the left, with a caption under it where there
+/// is something to say, and its control on the right.
+component SettingRow inherits Rectangle {
+    in property <string> label;
+    /// The caption: what the setting does, or how things stand.
+    in property <string> status;
+    in property <Tone> tone;
+    // The card draws a hairline edge and holds its rows a hairline inside
+    // it. Rows give those two back, so their text stays on the text column.
+    property <length> pad: Metrics.gutter - Metrics.inset - 2phx;
+    height: root.status == "" ? Metrics.setting-row-short : Metrics.setting-row;
+    VerticalLayout {
+        x: root.pad;
+        width: parent.width - 2 * root.pad - controls.preferred-width - 16px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.label;
+            color: Theme.fg;
+            font-size: 15px;
+            overflow: elide;
+        }
+
+        if root.status != "": Text {
+            text: root.status;
+            color: root.tone == Tone.bad ? Theme.danger : (root.tone == Tone.warn ? Theme.warn : Theme.fg-muted);
+            font-size: 13px;
+            overflow: elide;
+        }
+    }
+
+    controls := HorizontalLayout {
+        x: parent.width - root.pad - self.preferred-width;
+        y: (parent.height - Metrics.control) / 2;
+        width: self.preferred-width;
+        height: Metrics.control;
+        spacing: 12px;
+        @children
+    }
+}
+
+/// Settings that belong together, on one card, under one label. Put a
+/// `Divider` between rows.
+component SettingGroup inherits VerticalLayout {
+    in property <string> title;
+    padding-left: Metrics.inset;
+    padding-right: Metrics.inset;
+    Rectangle {
+        height: Metrics.header;
+        SectionLabel {
+            x: Metrics.gutter - Metrics.inset;
+            y: 4px;
+            height: parent.height - 4px;
+            text: root.title;
+        }
+    }
+
+    Rectangle {
+        border-radius: Metrics.radius;
+        border-width: 1phx;
+        border-color: Theme.card-edge;
+        background: Theme.fill-card;
+        VerticalLayout {
+            padding: 1phx;
+            @children
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Asyar Light";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.bg;
+    default-font-family: Theme.text-font;
+    default-font-size: 15px;
+    preferred-width: Metrics.width;
+    forward-focus: search;
+
+    // Search view
+    in-out property <string> query;
+    /// The rows on screen. The last may be cut off by the footer when there are more below.
+    in property <[Row]> rows;
+    /// Index into `rows`, or -1 when nothing can be activated.
+    in property <int> selected: -1;
+    /// How much of the whole list is on screen (0 to 1), and how far down it is (0 to 1).
+    in property <float> scroll-share: 1;
+    in property <float> scroll-position;
+    in property <string> status;
+    in property <Tone> status-tone;
+    /// What Enter does to the selection ("Open app", "Copy answer"), or empty.
+    in property <string> action-hint;
+    in property <string> placeholder: "Search apps or type a calculation";
+
+    // Settings view
+    in property <bool> settings-open;
+    in property <[string]> hotkey-keys;
+    in property <bool> recording;
+    /// Modifier keys held down while recording, shown as they are pressed.
+    in property <[string]> recording-keys;
+    in property <string> hotkey-status;
+    in property <Tone> hotkey-tone;
+    in-out property <bool> launch-at-login;
+    in-out property <int> theme-index;
+    in-out property <string> currency;
+    in property <string> currency-status;
+    in property <bool> currency-invalid;
+    in-out property <int> number-format-index;
+    in property <string> rates-info;
+    in property <bool> updating-rates;
+    in property <string> apps-info;
+    in property <bool> scanning-apps;
+    in property <string> version;
+
+    /// The height of the window, always.
+    in property <length> search-body-height;
+    property <bool> has-body: root.settings-open || root.search-body-height > 0px;
+    property <bool> has-footer: root.settings-open || root.status != "";
+    out property <length> wanted-height: Metrics.bar
+        + (root.has-body ? 1phx + (root.settings-open ? Metrics.body : root.search-body-height) : 0px)
+        + (root.has-footer ? 1phx + Metrics.footer : 0px);
+
+    // A message with the list to itself is staged in the middle of it.
+    property <bool> lone-note: root.rows.length == 1 && root.rows[0].kind == RowKind.note;
+    property <bool> welcome: root.rows.length == 1 && root.rows[0].kind == RowKind.welcome;
+    // The first-run examples, and the one the arrow keys have chosen (-1: none).
+    property <[string]> examples: ["15% of 80", "5 ft to cm", "120 usd to eur"];
+    property <int> example: -1;
+    function try-example(text: string) {
+        root.example = -1;
+        root.query = text;
+        root.query-edited(text);
+        root.focus-search();
+    }
+
+    callback query-edited(string);
+    callback nav(string);
+    callback activate(int);
+    callback scrolled(length);
+    callback start-recording();
+    callback stop-recording();
+    callback hotkey-pressed(string, bool, bool, bool, bool);
+    callback hotkey-released(string);
+    callback launch-at-login-toggled(bool);
+    callback theme-picked(int);
+    callback currency-edited(string);
+    callback number-format-picked(int);
+    callback refresh-apps();
+    callback refresh-rates();
+    callback quit();
+
+    public function focus-search() {
+        search.focus();
+        search.select-all();
+    }
+    public function apply-theme(dark: bool) {
+        Theme.dark = dark;
+    }
+
+    changed settings-open => {
+        if (!self.settings-open) {
+            search.focus();
+        } else {
+            keys.focus();
+        }
+    }
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (root.recording) {
+                root.hotkey-pressed(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                root.nav("escape");
+                return accept;
+            }
+            if (event.text == "," && event.modifiers.control) {
+                root.nav("settings");
+                return accept;
+            }
+            if (root.settings-open) {
+                return reject;
+            }
+            // First run: there is no list yet, so the arrows walk the examples.
+            if (root.welcome) {
+                if (event.text == Key.DownArrow) {
+                    root.example = min(root.example + 1, root.examples.length - 1);
+                    return accept;
+                }
+                if (event.text == Key.UpArrow) {
+                    root.example = max(root.example - 1, -1);
+                    return accept;
+                }
+                if (event.text == Key.Return && root.example >= 0) {
+                    root.try-example(root.examples[root.example]);
+                    return accept;
+                }
+            }
+            if (event.text == Key.UpArrow) {
+                root.nav("up");
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.nav("down");
+                return accept;
+            }
+            if (event.text == Key.PageUp) {
+                root.nav("pageup");
+                return accept;
+            }
+            if (event.text == Key.PageDown) {
+                root.nav("pagedown");
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                root.nav("enter");
+                return accept;
+            }
+            // The search field is the only thing to type into here; keep focus in it.
+            if (event.text == Key.Tab || event.text == Key.Backtab) {
+                return accept;
+            }
+            reject
+        }
+        capture-key-released(event) => {
+            if (root.recording) {
+                root.hotkey-released(event.text);
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // The bar: the search field, or the settings title.
+            Rectangle {
+                height: Metrics.bar;
+                Rectangle {
+                    visible: !root.settings-open;
+                    Icon {
+                        x: Metrics.gutter;
+                        width: Metrics.icon;
+                        text: "\u{E721}";
+                        font-size: 18px;
+                    }
+
+                    Rectangle {
+                        x: Metrics.text-x;
+                        width: parent.width - Metrics.text-x - Metrics.gutter;
+                        // The placeholder starts exactly where typed text
+                        // will, as in any Windows text box, so the first
+                        // keystroke does not move anything.
+                        Text {
+                            x: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.placeholder;
+                            visible: root.query == "";
+                            color: Theme.fg-muted;
+                            font-family: Theme.display-font;
+                            font-size: 18px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+
+                        search := TextInput {
+                            width: parent.width;
+                            height: parent.height;
+                            text <=> root.query;
+                            single-line: true;
+                            font-family: Theme.display-font;
+                            font-size: 18px;
+                            color: Theme.fg;
+                            selection-background-color: Theme.accent-soft;
+                            selection-foreground-color: Theme.fg;
+                            vertical-alignment: center;
+                            accessible-role: text-input;
+                            accessible-label: "Search";
+                            accessible-placeholder-text: root.placeholder;
+                            edited => {
+                                root.query-edited(self.text);
+                            }
+                        }
+                    }
+                }
+
+                if root.settings-open: Rectangle {
+                    IconButton {
+                        x: Metrics.gutter;
+                        glyph: "\u{E72B}";
+                        label: "Back to search";
+                        clicked => {
+                            root.nav("escape");
+                        }
+                    }
+
+                    Text {
+                        x: Metrics.text-x;
+                        height: parent.height;
+                        text: "Settings";
+                        color: Theme.fg;
+                        font-family: Theme.display-font;
+                        font-size: 18px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.has-body: Divider { }
+
+            // The body grows with results; settings retain their full form.
+            if root.has-body: Rectangle {
+                vertical-stretch: 1;
+
+                // Results
+                if !root.settings-open: Rectangle {
+                    // A last row that does not quite fit is cut off by the
+                    // footer: there is more below, and no gap pretends otherwise.
+                    clip: true;
+                    accessible-role: list;
+                    TouchArea {
+                        scroll-event(event) => {
+                            root.scrolled(event.delta-y);
+                            accept
+                        }
+                    }
+
+                    if root.lone-note: NoteStage {
+                        data: root.rows[0];
+                    }
+                    if root.welcome: WelcomeStage {
+                        hotkey: root.hotkey-keys;
+                        examples: root.examples;
+                        current: root.example;
+                        try(example) => {
+                            root.try-example(example);
+                        }
+                    }
+                    if !root.lone-note && !root.welcome: VerticalLayout {
+                        padding-top: Metrics.inset;
+                        padding-left: Metrics.inset;
+                        padding-right: Metrics.inset;
+                        alignment: start;
+                        for row[i] in root.rows: ResultRow {
+                            data: row;
+                            is-selected: i == root.selected;
+                            clicked => {
+                                root.activate(i);
+                            }
+                        }
+                    }
+                    if root.scroll-share < 1: Thumb {
+                        x: parent.width - Metrics.inset / 2 - self.width / 2;
+                        // Beside the rows, not beside the label above them.
+                        top: Metrics.inset + (root.rows[0].header != "" ? Metrics.header : 0px);
+                        bottom: parent.height - Metrics.inset;
+                        share: root.scroll-share;
+                        position: root.scroll-position;
+                    }
+                }
+
+                // Settings
+                if root.settings-open: Rectangle {
+                    background: Theme.page;
+                }
+                if root.settings-open: VerticalLayout {
+                    alignment: start;
+                    padding-top: Metrics.inset;
+                    spacing: Metrics.inset;
+                    SettingGroup {
+                        title: "General";
+                        SettingRow {
+                            label: "Launcher hotkey";
+                            status: root.hotkey-status;
+                            tone: root.hotkey-tone;
+                            HorizontalLayout {
+                                spacing: 3px;
+                                // While recording: the modifiers held so far.
+                                for key in (root.recording ? root.recording-keys : root.hotkey-keys): VerticalLayout {
+                                    alignment: center;
+                                    KeyCap {
+                                        label: key;
+                                    }
+                                }
+                                if root.recording: VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 20px;
+                                        width: listening.preferred-width + 16px;
+                                        border-radius: Metrics.radius;
+                                        background: Theme.accent-soft;
+                                        listening := Text {
+                                            text: "Recording\u{2026}";
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            color: Theme.accent;
+                                        }
+                                    }
+                                }
+                            }
+
+                            PushButton {
+                                text: root.recording ? "Cancel" : "Change";
+                                clicked => {
+                                    if (root.recording) {
+                                        root.stop-recording();
+                                    } else {
+                                        root.start-recording();
+                                    }
+                                }
+                            }
+                        }
+
+                        Divider { }
+
+                        SettingRow {
+                            label: "Open at login";
+                            Toggle {
+                                label: "Open at login";
+                                checked <=> root.launch-at-login;
+                                toggled(on) => {
+                                    root.launch-at-login-toggled(on);
+                                }
+                            }
+                        }
+
+                        Divider { }
+
+                        SettingRow {
+                            label: "Theme";
+                            Segmented {
+                                label: "Theme";
+                                options: ["System", "Light", "Dark"];
+                                current <=> root.theme-index;
+                                picked(index) => {
+                                    root.theme-picked(index);
+                                }
+                            }
+                        }
+
+                        Divider { }
+
+                        SettingRow {
+                            label: "Apps";
+                            status: root.apps-info;
+                            PushButton {
+                                text: root.scanning-apps ? "Scanning\u{2026}" : "Rescan";
+                                enabled: !root.scanning-apps;
+                                clicked => {
+                                    root.refresh-apps();
+                                }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "Calculator";
+                        SettingRow {
+                            label: "Default currency";
+                            status: root.currency-status;
+                            tone: root.currency-invalid ? Tone.bad : Tone.neutral;
+                            CodeField {
+                                label: "Default currency";
+                                text <=> root.currency;
+                                invalid: root.currency-invalid;
+                                edited(text) => {
+                                    root.currency-edited(text);
+                                }
+                            }
+                        }
+
+                        Divider { }
+
+                        SettingRow {
+                            label: "Number format";
+                            Segmented {
+                                label: "Number format";
+                                options: ["System", "1,234.56", "1.234,56"];
+                                current <=> root.number-format-index;
+                                picked(index) => {
+                                    root.number-format-picked(index);
+                                }
+                            }
+                        }
+
+                        Divider { }
+
+                        SettingRow {
+                            label: "Exchange rates";
+                            status: root.rates-info;
+                            PushButton {
+                                text: root.updating-rates ? "Updating\u{2026}" : "Update";
+                                enabled: !root.updating-rates;
+                                clicked => {
+                                    root.refresh-rates();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.has-footer: Divider { }
+
+            // Show feedback when needed, and the settings footer.
+            if root.has-footer: Rectangle {
+                height: Metrics.footer;
+                HorizontalLayout {
+                    padding-left: Metrics.gutter;
+                    // Hints carry their own padding for the hover fill; less
+                    // here puts the last key cap exactly on the right gutter.
+                    padding-right: Metrics.gutter - 8px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        if !root.settings-open && root.status != "" && root.status-tone != Tone.neutral: Icon {
+                            text: root.status-tone == Tone.warn ? "\u{E7BA}" : "\u{E73E}";
+                            font-size: 13px;
+                            color: root.status-tone == Tone.warn ? Theme.warn : Theme.accent;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.settings-open ? "Asyar Light " + root.version + " \u{00B7} Changes save automatically" : root.status;
+                            color: Theme.fg-muted;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    // Settings is offered where there is nothing else to say;
+                    // while typing, the footer names only what Enter will do.
+                    if !root.settings-open && root.query == "": Hint {
+                        label: "Open settings";
+                        keys: ["Ctrl", ","];
+                        clicked => {
+                            root.nav("settings");
+                        }
+                    }
+                    if !root.settings-open && root.action-hint != "": Hint {
+                        label: root.action-hint;
+                        keys: ["Enter"];
+                        strong: true;
+                        clicked => {
+                            root.nav("enter");
+                        }
+                    }
+                    if !root.settings-open && root.welcome && root.example >= 0: Hint {
+                        label: "Try it";
+                        keys: ["Enter"];
+                        strong: true;
+                        clicked => {
+                            root.try-example(root.examples[root.example]);
+                        }
+                    }
+                    // Nothing to act on: the way forward is to start again.
+                    if !root.settings-open && root.action-hint == "" && root.query != "": Hint {
+                        label: "Clear";
+                        keys: ["Esc"];
+                        clicked => {
+                            root.nav("escape");
+                        }
+                    }
+                    if root.settings-open: Hint {
+                        label: root.recording ? "Cancel" : "Back";
+                        keys: ["Esc"];
+                        clicked => {
+                            if (root.recording) {
+                                root.stop-recording();
+                            } else {
+                                root.nav("escape");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Drawn in the bar, but declared after everything else in the view so
+        // that Tab reaches it last: leaving is not what settings are for.
+        if root.settings-open: PushButton {
+            x: parent.width - Metrics.gutter - self.width;
+            y: (Metrics.bar - self.height) / 2;
+            text: "Quit Asyar Light";
+            clicked => {
+                root.quit();
+            }
+        }
+    }
+}

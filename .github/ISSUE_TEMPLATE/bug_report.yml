@@ -21,9 +21,8 @@ body:
       label: Platform / OS
       description: Which operating system are you using?
       options:
-        - macOS
-        - Windows
-        - Linux
+        - Windows 11
+        - Windows 10
     validations:
       required: true
   - type: textarea
