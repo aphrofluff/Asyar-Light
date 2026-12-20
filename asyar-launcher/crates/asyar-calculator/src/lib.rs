@@ -404,7 +404,7 @@ impl CalculatorState {
         let guard = self.rates.read().unwrap();
         match guard.as_ref() {
             Some(cache) => (
-                Some(Arc::new(cache.rates.clone())),
+                Some(Arc::clone(&cache.rates)),
                 Some(cache.age_human(SystemTime::now())),
             ),
             None => (None, None),
