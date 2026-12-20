@@ -38,87 +38,101 @@ pub fn classify(
     frecency: f32,
     pinned: bool,
 ) -> RankKey {
-    if pinned {
-        return RankKey {
-            tier: Tier::Pinned,
-            frecency,
-            fuzzy_score: 0,
-            name_lower: title.to_lowercase(),
-        };
-    }
+    Query::new(query).classify(title, subtitle, keywords, frecency, pinned)
+}
 
-    if query.trim().is_empty() {
-        return RankKey {
-            tier: Tier::FrecencyOnly,
-            frecency,
-            fuzzy_score: 0,
-            name_lower: title.to_lowercase(),
-        };
-    }
+/// Prepare once per search so all candidates share the lowercase query and
+/// the fuzzy matcher's scratch buffers.
+pub struct Query<'a> {
+    text: &'a str,
+    lower: String,
+    ascii: bool,
+    matcher: SkimMatcherV2,
+}
 
-    let query_lower = query.to_lowercase();
-    let title_lower = title.to_lowercase();
-    let name_lower = title_lower;
-
-    if name_lower == query_lower {
-        return RankKey {
-            tier: Tier::ExactTitle,
-            frecency,
-            fuzzy_score: 0,
-            name_lower,
-        };
-    }
-
-    if name_lower.starts_with(&query_lower) {
-        return RankKey {
-            tier: Tier::TitlePrefix,
-            frecency,
-            fuzzy_score: 0,
-            name_lower,
-        };
-    }
-
-    let matcher = fuzzy_matcher();
-    if let Some(score) = matcher.fuzzy_match(title, query) {
-        return RankKey {
-            tier: Tier::TitleFuzzy,
-            frecency,
-            fuzzy_score: score,
-            name_lower,
-        };
-    }
-
-    // Build haystack from subtitle + keywords for secondary fuzzy match.
-    let mut haystack_parts: Vec<&str> = Vec::new();
-    if let Some(sub) = subtitle {
-        haystack_parts.push(sub);
-    }
-    for kw in keywords {
-        haystack_parts.push(kw);
-    }
-    if !haystack_parts.is_empty() {
-        let haystack = haystack_parts.join(" ");
-        if let Some(score) = matcher.fuzzy_match(&haystack, query) {
-            return RankKey {
-                tier: Tier::SubtitleOrKeyword,
-                frecency,
-                fuzzy_score: score,
-                name_lower,
-            };
+impl<'a> Query<'a> {
+    pub fn new(text: &'a str) -> Self {
+        let text = if text.trim().is_empty() { "" } else { text };
+        Self {
+            text,
+            lower: text.to_lowercase(),
+            ascii: text.is_ascii(),
+            matcher: fuzzy_matcher(),
         }
     }
 
-    RankKey {
-        tier: Tier::FrecencyOnly,
-        frecency,
-        fuzzy_score: 0,
-        name_lower,
+    /// A title-only match requires the query characters in order. Leave
+    /// Unicode to the full classifier: lowercasing can change character count.
+    pub fn could_match_title(&self, title: &str) -> bool {
+        if !self.ascii || !title.is_ascii() {
+            return true;
+        }
+        let mut bytes = title.bytes();
+        self.lower
+            .bytes()
+            .all(|q| bytes.any(|b| b.to_ascii_lowercase() == q))
+    }
+
+    /// Rank one candidate, including secondary matches from its metadata.
+    pub fn classify(
+        &self,
+        title: &str,
+        subtitle: Option<&str>,
+        keywords: &[&str],
+        frecency: f32,
+        pinned: bool,
+    ) -> RankKey {
+        let name_lower = title.to_lowercase();
+        let (tier, fuzzy_score) = if pinned {
+            (Tier::Pinned, 0)
+        } else if self.text.is_empty() {
+            (Tier::FrecencyOnly, 0)
+        } else if name_lower == self.lower {
+            (Tier::ExactTitle, 0)
+        } else if name_lower.starts_with(&self.lower) {
+            (Tier::TitlePrefix, 0)
+        } else if let Some(score) = self.matcher.fuzzy_match(title, self.text) {
+            (Tier::TitleFuzzy, score)
+        } else if let Some(score) = self.match_metadata(subtitle, keywords) {
+            (Tier::SubtitleOrKeyword, score)
+        } else {
+            (Tier::FrecencyOnly, 0)
+        };
+
+        RankKey {
+            tier,
+            frecency,
+            fuzzy_score,
+            name_lower,
+        }
+    }
+
+    fn match_metadata(&self, subtitle: Option<&str>, keywords: &[&str]) -> Option<i64> {
+        if subtitle.is_none() && keywords.is_empty() {
+            return None;
+        }
+        let parts: Vec<_> = subtitle
+            .into_iter()
+            .chain(keywords.iter().copied())
+            .collect();
+        self.matcher.fuzzy_match(&parts.join(" "), self.text)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_filter_skips_impossible_matches_without_losing_unicode_prefixes() {
+        let query = Query::new("CoD");
+        assert!(query.could_match_title("Visual Studio Code"));
+        assert!(!query.could_match_title("Control Panel"));
+        assert!(!query.could_match_title("Doc"));
+        assert!(!Query::new("oo").could_match_title("Code"));
+        assert!(Query::new("k").could_match_title("Kelvin"));
+        assert!(Query::new("K").could_match_title("Kelvin"));
+    }
 
     #[test]
     fn case_policy_is_consistent_across_tiers() {
