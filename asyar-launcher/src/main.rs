@@ -26,9 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
-use slint::{
-    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
-};
+use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -365,6 +363,33 @@ fn now_secs() -> u64 {
         .unwrap_or_default()
 }
 
+/// Each app's rows share an empty model while its icon loads, then the same
+/// model with one image. A late completion only reaches rows still showing
+/// that app, even if the user has scrolled or changed the query.
+struct IconCache {
+    by_id: HashMap<String, Rc<VecModel<Image>>>,
+    requests: mpsc::Sender<(String, u32)>,
+}
+
+impl IconCache {
+    fn request(&mut self, id: &str, size: u32) -> ModelRc<Image> {
+        if let Some(icon) = self.by_id.get(id) {
+            return icon.clone().into();
+        }
+        let icon = Rc::new(VecModel::default());
+        self.by_id.insert(id.to_owned(), icon.clone());
+        let _ = self.requests.send((id.to_owned(), size));
+        icon.into()
+    }
+
+    fn complete(&self, id: &str, pixels: apps::IconPixels) {
+        // A rescan may have dropped the app while the worker was busy.
+        if let Some(icon) = self.by_id.get(id) {
+            icon.set_vec(vec![Image::from_rgba8_premultiplied(pixels)]);
+        }
+    }
+}
+
 struct App {
     ui: AppWindow,
     profile: String,
@@ -379,9 +404,7 @@ struct App {
     selected: usize,
     /// The user has moved the selection or the list since the last search.
     moved: bool,
-    icons: HashMap<String, Image>,
-    icons_requested: HashSet<String>,
-    icon_tx: mpsc::Sender<(String, u32)>,
+    icons: IconCache,
     calc: Calculator,
     hotkeys: Option<GlobalHotKeyManager>,
     hotkey: Option<HotKey>,
@@ -639,13 +662,8 @@ impl App {
             };
             match item {
                 Item::App { id, name } => {
-                    let icon = self.icons.get(id).cloned();
-                    if icon.is_none() && self.icons_requested.insert(id.clone()) {
-                        let _ = self.icon_tx.send((id.clone(), size));
-                    }
                     row.title = name.into();
-                    row.has_icon = icon.is_some();
-                    row.icon = icon.unwrap_or_default();
+                    row.icon = self.icons.request(id, size);
                     row.glyph = GLYPH_APP.into();
                 }
                 Item::Calc(r) => {
@@ -892,9 +910,7 @@ impl App {
         self.scanned_at = Some(Instant::now());
         if let Ok(list) = result {
             let known: HashSet<&str> = list.iter().map(|a| a.id.as_str()).collect();
-            self.icons.retain(|id, _| known.contains(id.as_str()));
-            self.icons_requested
-                .retain(|id| known.contains(id.as_str()));
+            self.icons.by_id.retain(|id, _| known.contains(id.as_str()));
             self.apps = list;
         }
         if self.visible && !self.ui.get_settings_open() {
@@ -923,24 +939,8 @@ impl App {
     }
 
     fn on_icon(&mut self, id: String, pixels: Option<apps::IconPixels>) {
-        let Some(px) = pixels else { return };
-        let buffer =
-            SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&px.rgba, px.width, px.height);
-        self.icons
-            .insert(id.clone(), Image::from_rgba8_premultiplied(buffer));
-        let drawn = page_at(
-            &self.items,
-            self.offset,
-            self.at_home(),
-            self.list_metrics(),
-        )
-        .drawn;
-        let end = (self.offset + drawn).min(self.items.len());
-        let on_screen = self.items[self.offset.min(end)..end]
-            .iter()
-            .any(|i| matches!(i, Item::App { id: app_id, .. } if *app_id == id));
-        if self.visible && on_screen {
-            self.render();
+        if let Some(buffer) = pixels {
+            self.icons.complete(&id, buffer);
         }
     }
 
@@ -1337,9 +1337,10 @@ fn main() {
         offset: 0,
         selected: 0,
         moved: false,
-        icons: HashMap::new(),
-        icons_requested: HashSet::new(),
-        icon_tx: spawn_icon_worker(),
+        icons: IconCache {
+            by_id: HashMap::new(),
+            requests: spawn_icon_worker(),
+        },
         calc,
         hotkeys,
         hotkey,
@@ -1368,6 +1369,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slint::Model;
 
     const M: ListMetrics = ListMetrics {
         max_rows: usize::MAX,
@@ -1390,6 +1392,36 @@ mod tests {
 
     fn answer(value: &str) -> Item {
         Item::Calc(asyar_calculator::CalcResult::new(value, "", CalcKind::Math))
+    }
+
+    #[test]
+    fn rows_share_one_icon_request_per_app_even_after_scrolling() {
+        let (requests, rx) = mpsc::channel();
+        let mut cache = IconCache {
+            by_id: HashMap::new(),
+            requests,
+        };
+        let first = cache.request("paint", 48);
+        let other = cache.request("notepad", 48);
+        let scrolled = cache.request("paint", 48);
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [("paint".into(), 48), ("notepad".into(), 48)]
+        );
+        assert_eq!(first.row_count(), 0);
+        let pixels = apps::IconPixels::new(48, 48);
+        let expected = Image::from_rgba8_premultiplied(pixels.clone());
+        cache.complete("paint", pixels);
+        assert_eq!(first, scrolled);
+        assert_eq!(scrolled.row_data(0), Some(expected));
+        assert_eq!(other.row_count(), 0);
+        assert_eq!(cache.request("paint", 48), scrolled);
+        assert!(rx.try_recv().is_err());
+
+        // A rescan removed this app before its icon arrived.
+        cache.by_id.remove("notepad");
+        cache.complete("notepad", apps::IconPixels::new(48, 48));
+        assert!(!cache.by_id.contains_key("notepad"));
     }
 
     #[test]

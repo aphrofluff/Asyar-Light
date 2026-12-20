@@ -27,12 +27,9 @@ pub struct AppEntry {
     pub name: String,
 }
 
-/// RGBA pixels, premultiplied alpha, row-major, top row first.
-pub struct IconPixels {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
+/// Top-down premultiplied RGBA. The worker fills Slint's buffer directly
+/// so the UI thread can take ownership without copying the pixels.
+pub type IconPixels = slint::SharedPixelBuffer<slint::Rgba8Pixel>;
 
 /// Start-menu folders also hold uninstallers, help files and web links.
 /// None of those are apps.
@@ -126,7 +123,8 @@ pub fn icon(app_id: &str, size: u32) -> Option<IconPixels> {
             Some(&mut info as *mut BITMAP as *mut c_void),
         );
         let (width, height) = (info.bmWidth, info.bmHeight.abs());
-        let mut pixels = vec![0u8; (width.max(0) * height.max(0) * 4) as usize];
+        let mut pixels = IconPixels::new(width.max(0) as u32, height.max(0) as u32);
+        let rgba = pixels.make_mut_bytes();
         let mut header = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -148,7 +146,7 @@ pub fn icon(app_id: &str, size: u32) -> Option<IconPixels> {
                 bitmap,
                 0,
                 height as u32,
-                Some(pixels.as_mut_ptr() as *mut c_void),
+                Some(rgba.as_mut_ptr() as *mut c_void),
                 &mut header,
                 DIB_RGB_COLORS,
             )
@@ -158,13 +156,9 @@ pub fn icon(app_id: &str, size: u32) -> Option<IconPixels> {
         if lines == 0 {
             return None;
         }
-        bgra_to_rgba(&mut pixels);
-        make_valid_premultiplied(&mut pixels);
-        Some(IconPixels {
-            width: width as u32,
-            height: height as u32,
-            rgba: pixels,
-        })
+        bgra_to_rgba(rgba);
+        make_valid_premultiplied(rgba);
+        Some(pixels)
     }
 }
 
@@ -248,6 +242,9 @@ mod tests {
         assert!(apps.len() > 5, "found only {} apps", apps.len());
         let first = &apps[0];
         let icon = icon(&first.id, 32).expect("icon");
-        assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
+        assert_eq!(
+            icon.as_bytes().len(),
+            (icon.width() * icon.height() * 4) as usize
+        );
     }
 }
