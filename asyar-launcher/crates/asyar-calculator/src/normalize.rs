@@ -139,7 +139,7 @@ pub(crate) fn strip_question_scaffolding(mut query: &str) -> &str {
 /// - uppercases ISO currency codes (`usd` → `USD`)
 pub fn normalize(query: &str) -> String {
     let p = patterns();
-    let mut s = query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut s = collapse_whitespace(query);
 
     s = strip_question_scaffolding(&s).to_string();
 
@@ -211,6 +211,10 @@ pub fn normalize(query: &str) -> String {
         .into_owned();
 
     s.trim().to_string()
+}
+
+pub(crate) fn collapse_whitespace(query: &str) -> String {
+    query.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
