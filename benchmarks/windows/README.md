@@ -31,3 +31,18 @@ What it does:
 
 Close other heavy apps first and keep the machine on mains power; results are only
 comparable within one session.
+
+## Search latency
+
+Run this from the repository root to time ranking on the local Start menu.
+
+```powershell
+$env:ASYAR_LIGHT_PROFILE = 'bench'
+cargo test --manifest-path asyar-launcher/Cargo.toml --workspace --release --bin asyar -- --ignored --exact search::tests::benchmark_search --nocapture
+```
+
+The benchmark enumerates apps once and gives every tenth app a synthetic usage record.
+It reports the result count and median time per search across 11 batches of 100 searches
+for each query. Timings include ranking and building the result list. They exclude app
+discovery, calculation, icon loading and drawing. Compare runs on the same machine with
+the same apps and check that result counts agree.

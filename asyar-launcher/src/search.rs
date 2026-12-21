@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use asyar_calculator::CalcResult;
-use asyar_search::{classify, Tier};
+use asyar_search::{Query, Tier};
 use serde::{Deserialize, Serialize};
 
 use crate::apps::AppEntry;
@@ -96,53 +96,40 @@ pub fn search(
     let query = query.trim();
     let mut out: Vec<Item> = calc.into_iter().map(Item::Calc).collect();
 
-    struct Candidate {
-        tier: Tier,
-        frecency: f32,
-        fuzzy: i64,
-        name_lower: String,
-        item: Item,
-    }
-
-    let mut ranked: Vec<Candidate> = Vec::with_capacity(apps.len() + Command::ALL.len());
-    let mut push = |id: &str, title: &str, keywords: &[&str], item: Item| {
+    let matcher = Query::new(query);
+    let rank = |id: &str, title: &str, keywords: &[&str]| {
         let f = frecency(usage.get(id), now);
         if query.is_empty() && f <= 0.0 {
-            return;
+            return None;
         }
-        let key = classify(query, title, None, keywords, f, false);
-        if !query.is_empty() && key.tier == Tier::FrecencyOnly {
-            return;
-        }
-        ranked.push(Candidate {
-            tier: key.tier,
-            frecency: f,
-            fuzzy: key.fuzzy_score,
-            name_lower: key.name_lower,
-            item,
-        });
+        let key = matcher.classify(title, None, keywords, f, false);
+        (query.is_empty() || key.tier != Tier::FrecencyOnly).then_some(key)
     };
+    let mut ranked = Vec::new();
     for app in apps {
-        push(
-            &app.id,
-            &app.name,
-            &[],
-            Item::App {
+        if !matcher.could_match_title(&app.name) {
+            continue;
+        }
+        if let Some(key) = rank(&app.id, &app.name, &[]) {
+            let item = Item::App {
                 id: app.id.clone(),
                 name: app.name.clone(),
-            },
-        );
+            };
+            ranked.push((key, item));
+        }
     }
     for cmd in Command::ALL {
-        push(cmd.id(), cmd.title(), cmd.keywords(), Item::Command(cmd));
+        if let Some(key) = rank(cmd.id(), cmd.title(), cmd.keywords()) {
+            ranked.push((key, Item::Command(cmd)));
+        }
     }
 
-    ranked.sort_by(|a, b| {
+    ranked.sort_by(|(a, _), (b, _)| {
         a.tier
             .cmp(&b.tier)
-            .then(b.frecency.total_cmp(&a.frecency))
-            .then(b.fuzzy.cmp(&a.fuzzy))
-            .then(a.name_lower.cmp(&b.name_lower))
+            .then_with(|| b.frecency.total_cmp(&a.frecency))
+            .then_with(|| b.fuzzy_score.cmp(&a.fuzzy_score))
+            .then_with(|| a.name_lower.cmp(&b.name_lower))
     });
     // A search lists everything that matched, best first, so the count the
     // list shows is the real one. Only the home list is cut to a screenful.
@@ -151,7 +138,7 @@ pub fn search(
     } else {
         usize::MAX
     };
-    out.extend(ranked.into_iter().take(limit).map(|c| c.item));
+    out.extend(ranked.into_iter().take(limit).map(|(_, item)| item));
     out
 }
 
@@ -211,6 +198,38 @@ mod tests {
     }
 
     #[test]
+    fn filtering_preserves_unicode_matches_and_stable_ties() {
+        let apps = [
+            app("prefix", "Keyboard"),
+            app("first", "K"),
+            app("miss", "Calendar"),
+            app("second", "K"),
+            app("fuzzy", "Task Manager"),
+        ];
+        let items = search(" k ", &apps, &HashMap::new(), vec![], 0);
+        let ids: Vec<_> = items.iter().filter_map(Item::usage_key).collect();
+        assert_eq!(
+            ids,
+            ["first", "second", "prefix", "fuzzy", "asyar:settings"]
+        );
+    }
+
+    #[test]
+    fn title_matches_outrank_both_commands_matched_by_keyword() {
+        let usage = HashMap::from([(
+            Command::Quit.id().to_owned(),
+            Usage {
+                count: 5,
+                last_used: 1_000,
+            },
+        )]);
+        // Neither command title contains a c.
+        let items = search("C", &[app("arc", "Arc")], &usage, vec![], 1_000);
+        let ids: Vec<_> = items.iter().filter_map(Item::usage_key).collect();
+        assert_eq!(ids, ["arc", "asyar:quit", "asyar:settings"]);
+    }
+
+    #[test]
     fn empty_query_lists_only_used_items() {
         assert!(search("", &sample(), &HashMap::new(), vec![], 0).is_empty());
         let mut usage = HashMap::new();
@@ -259,6 +278,51 @@ mod tests {
             .map(|i| app(&format!("a{i}"), &format!("App {i}")))
             .collect();
         assert_eq!(search("app", &many, &HashMap::new(), vec![], 0).len(), 120);
+    }
+
+    /// Time ranking alone, including result construction, on the local app list.
+    #[test]
+    #[ignore = "benchmarks the real Start menu in release mode"]
+    fn benchmark_search() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        crate::apps::init_com_for_thread();
+        let apps = crate::apps::enumerate().expect("Apps folder enumeration");
+        assert!(!apps.is_empty());
+        let used = Usage {
+            count: 1,
+            last_used: 0,
+        };
+        let usage: HashMap<_, _> = apps
+            .iter()
+            .step_by(10)
+            .map(|app| (app.id.clone(), used))
+            .collect();
+        println!("{} apps", apps.len());
+        for query in [
+            "c",
+            "ch",
+            "chr",
+            "chrome",
+            "vsc",
+            "calc",
+            "preferences",
+            "zqxv",
+        ] {
+            let run = || search(black_box(query), &apps, &usage, vec![], 1_000);
+            let count = run().len();
+            let mut samples = [0; 11];
+            for sample in &mut samples {
+                let start = Instant::now();
+                for _ in 0..100 {
+                    black_box(run());
+                }
+                *sample = start.elapsed().as_nanos() / 100;
+            }
+            samples.sort_unstable();
+            println!("{query:12} {count:4} results  {:8} ns/search", samples[5]);
+        }
     }
 
     #[test]
