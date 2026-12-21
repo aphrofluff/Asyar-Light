@@ -50,8 +50,8 @@ export struct Row {
     tag: string,
     /// Section label drawn above the row; empty when the row continues a section.
     header: string,
-    icon: image,
-    has-icon: bool,
+    /// Empty until the worker supplies the app's icon.
+    icon: [image],
     glyph: string,
 }
 
@@ -347,13 +347,13 @@ component ResultRow inherits Rectangle {
             spacing: Metrics.text-x - Metrics.gutter - Metrics.icon;
             VerticalLayout {
                 alignment: center;
-                if root.data.has-icon: Image {
-                    source: root.data.icon;
+                if root.data.icon.length > 0: Image {
+                    source: root.data.icon[0];
                     width: Metrics.icon;
                     height: Metrics.icon;
                     image-rendering: smooth;
                 }
-                if !root.data.has-icon: Tile {
+                if root.data.icon.length == 0: Tile {
                     glyph: root.data.glyph;
                     kind: root.data.kind;
                 }
