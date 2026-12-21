@@ -181,7 +181,8 @@ pub fn rows_that_fit(items: &[Item], offset: usize, at_home: bool, m: ListMetric
 /// The first offset from which the rest of the list fits. Scrolling any
 /// further would only open a gap under the last row.
 pub fn last_page_offset(items: &[Item], at_home: bool, m: ListMetrics) -> usize {
-    (0..items.len())
+    // Earlier pages cannot reach the end, even if every row fits by height.
+    (items.len().saturating_sub(m.max_rows)..items.len())
         .find(|&offset| offset + rows_that_fit(items, offset, at_home, m) >= items.len())
         .unwrap_or(0)
 }
@@ -194,11 +195,14 @@ pub fn scroll_offset(
     at_home: bool,
     m: ListMetrics,
 ) -> usize {
-    let mut offset = offset.min(selected);
-    while offset < items.len() && selected >= offset + rows_that_fit(items, offset, at_home, m) {
+    let last = last_page_offset(items, at_home, m);
+    // The selected row itself takes one of the available slots.
+    let first = selected.saturating_sub(m.max_rows.saturating_sub(1));
+    let mut offset = offset.clamp(first, selected);
+    while offset < last && selected >= offset + rows_that_fit(items, offset, at_home, m) {
         offset += 1;
     }
-    offset.min(last_page_offset(items, at_home, m))
+    offset.min(last)
 }
 
 /// The scroll thumb: how much of the list is on screen, by height, and how
@@ -1589,6 +1593,50 @@ mod tests {
         assert_eq!(move_selection(4, 1, 5), 4);
         assert_eq!(move_selection(2, 8, 30), 10);
         assert_eq!(move_selection(3, 1, 0), 0);
+    }
+
+    #[test]
+    fn paging_matches_a_full_scan_on_mixed_rows() {
+        let items = [
+            Item::Notice(Notice::HotkeyTaken),
+            answer("4"),
+            answer("5"),
+            app("Paint"),
+            Item::Command(Command::Quit),
+            app("Notepad"),
+            answer("6"),
+            app("Clock"),
+        ];
+        for len in 0..=items.len() {
+            let items = &items[..len];
+            for max_rows in [0, 1, 3, 5, usize::MAX] {
+                // A tall row and an app under separate headers need 172px,
+                // with half a pixel of rounding slack.
+                for room in [40.0, 171.49, 171.5, 200.0, 412.0] {
+                    let m = ListMetrics {
+                        max_rows,
+                        room,
+                        ..M
+                    };
+                    let end = |i| i + rows_that_fit(items, i, false, m);
+                    let last = (0..len).find(|&i| end(i) >= len).unwrap_or(0);
+                    assert_eq!(last_page_offset(items, false, m), last);
+                    for offset in (0..=len).chain([usize::MAX]) {
+                        for selected in (0..=len).chain([usize::MAX]) {
+                            let expected = (offset.min(selected)..len)
+                                .find(|&i| selected < end(i))
+                                .unwrap_or(len)
+                                .min(last);
+                            assert_eq!(
+                                scroll_offset(offset, selected, items, false, m),
+                                expected,
+                                "len={len}, offset={offset}, selected={selected}, {m:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
