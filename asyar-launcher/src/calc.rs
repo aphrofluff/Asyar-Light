@@ -8,9 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use asyar_calculator::{
-    currency, evaluate_query, should_attempt, CalcResult, CalculatorState, EvalContext,
-};
+use asyar_calculator::{currency, evaluate_current, should_attempt, CalcResult, CalculatorState};
 
 pub struct Calculator {
     pub state: Arc<CalculatorState>,
@@ -40,10 +38,7 @@ impl Calculator {
         }
         let (rates, age) = self.state.rates_snapshot();
         let preferred = self.state.preferred_currency.read().unwrap().clone();
-        evaluate_query(
-            query,
-            &EvalContext::current(rates, age, preferred, self.state.number_format()),
-        )
+        evaluate_current(query, rates, age, preferred, self.state.number_format())
     }
 
     /// Whether `code` can be converted. Until rates have been downloaded

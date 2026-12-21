@@ -1,9 +1,8 @@
 //! Natural-language calculator engine.
 //!
-//! Powers Asyar Light's calculator. The pipeline runs cheap specialized
-//! handlers (colors, bases, percent phrases, ratios, dates, timezones)
-//! before falling back to fend-core for math, unit, and currency
-//! expressions. The app only renders the returned `CalcResult`s.
+//! Plain arithmetic goes directly to fend-core. Other queries try
+//! specialized handlers (colors, bases, percent phrases, ratios, dates,
+//! timezones) before falling back to fend-core for math, units and currency.
 
 pub mod colors;
 pub mod cooking;
@@ -232,19 +231,80 @@ pub fn should_attempt(query: &str) -> bool {
 /// the way out, so every handler in between — and fend itself — only
 /// ever sees numbers written the one way it understands.
 pub fn evaluate_query(raw: &str, ctx: &EvalContext) -> Vec<CalcResult> {
-    let canonical = locale::canonicalize_input(raw, ctx.number_format);
-    let mut results = evaluate_canonical(&canonical, ctx);
+    evaluate(
+        raw,
+        ctx.number_format,
+        ctx.rates.as_ref(),
+        ctx.rates_age.as_deref(),
+        |q| evaluate_canonical(q, ctx),
+    )
+}
+
+/// Evaluate a launcher query without reading the system clock and time zone
+/// for plain arithmetic.
+pub fn evaluate_current(
+    raw: &str,
+    rates: Option<Arc<HashMap<String, f64>>>,
+    rates_age: Option<String>,
+    preferred_currency: String,
+    number_format: locale::NumberFormat,
+) -> Vec<CalcResult> {
+    evaluate(
+        raw,
+        number_format,
+        rates.as_ref(),
+        rates_age.as_deref(),
+        |q| {
+            let ctx = EvalContext::current(
+                rates.clone(),
+                rates_age.clone(),
+                preferred_currency,
+                number_format,
+            );
+            evaluate_canonical(q, &ctx)
+        },
+    )
+}
+
+fn evaluate(
+    raw: &str,
+    number_format: locale::NumberFormat,
+    rates: Option<&Arc<HashMap<String, f64>>>,
+    rates_age: Option<&str>,
+    full_pipeline: impl FnOnce(&str) -> Vec<CalcResult>,
+) -> Vec<CalcResult> {
+    let canonical = locale::canonicalize_input(raw, number_format);
+    if !should_attempt(&canonical) {
+        return Vec::new();
+    }
+    let mut results = if is_plain_arithmetic(&canonical) {
+        evaluate_with_retries(
+            &normalize::collapse_whitespace(&canonical),
+            rates,
+            rates_age,
+        )
+    } else {
+        full_pipeline(&canonical)
+    };
     for r in &mut results {
-        r.value = locale::localize_output(&r.value, ctx.number_format);
-        r.detail = locale::localize_output(&r.detail, ctx.number_format);
+        r.value = locale::localize_output(&r.value, number_format);
+        r.detail = locale::localize_output(&r.detail, number_format);
     }
     results
 }
 
+/// Skip lazy regex initialization only when no specialized handler can match.
+/// Two hyphens could start an ISO date with a day offset (`2026-08-05 + 2`).
+fn is_plain_arithmetic(q: &str) -> bool {
+    q.chars().all(|c| {
+        matches!(
+            c,
+            '0'..='9' | '.' | ',' | '+' | '-' | '*' | '/' | '^' | '(' | ')'
+        ) || c.is_whitespace()
+    }) && q.matches('-').count() < 2
+}
+
 fn evaluate_canonical(raw: &str, ctx: &EvalContext) -> Vec<CalcResult> {
-    if !should_attempt(raw) {
-        return Vec::new();
-    }
     let q = normalize::normalize(raw);
     if q.is_empty() {
         return Vec::new();
@@ -302,15 +362,23 @@ fn evaluate_canonical(raw: &str, ctx: &EvalContext) -> Vec<CalcResult> {
         return vec![r];
     }
 
+    evaluate_with_retries(&q, ctx.rates.as_ref(), ctx.rates_age.as_deref())
+}
+
+fn evaluate_with_retries(
+    q: &str,
+    rates: Option<&Arc<HashMap<String, f64>>>,
+    rates_age: Option<&str>,
+) -> Vec<CalcResult> {
     // Mid-typing tolerance: retry with trailing operators stripped so
-    // "2+2+" keeps showing 4 while the user types. Echoed results
+    // "3+3+" keeps showing 6 while the user types. Echoed results
     // ("100" → "100") are only allowed once something was stripped.
-    let mut attempt = q.as_str();
+    let mut attempt = q;
     for _ in 0..3 {
         let allow_echo = attempt != q;
-        if let Some(mut r) = engine::evaluate_fend(attempt, ctx.rates.clone(), allow_echo) {
+        if let Some(mut r) = engine::evaluate_fend(attempt, rates.cloned(), allow_echo) {
             if r.kind == CalcKind::Currency {
-                r = with_rates_age(r, ctx);
+                r = with_rates_age(r, rates_age);
             }
             return vec![r];
         }
@@ -326,8 +394,8 @@ fn evaluate_canonical(raw: &str, ctx: &EvalContext) -> Vec<CalcResult> {
 
 /// Says how fresh the exchange rates behind a currency answer are:
 /// `120 USD to EUR · rates updated 3 min ago`.
-fn with_rates_age(mut r: CalcResult, ctx: &EvalContext) -> CalcResult {
-    if let Some(age) = &ctx.rates_age {
+fn with_rates_age(mut r: CalcResult, rates_age: Option<&str>) -> CalcResult {
+    if let Some(age) = rates_age {
         r.detail = format!("{} · rates updated {}", r.detail, age);
     }
     r
@@ -343,7 +411,7 @@ fn rate_unit_currency(q: &str, ctx: &EvalContext) -> Option<CalcResult> {
     let c = re.captures(q)?;
     let expr = format!("{} to {}/{}", &c[1], &c[3], &c[2]);
     let r = engine::evaluate_fend(&expr, ctx.rates.clone(), false)?;
-    Some(with_rates_age(r, ctx))
+    Some(with_rates_age(r, ctx.rates_age.as_deref()))
 }
 
 /// `50 USD` (no target) → `50 USD to <preferred>`, when they differ.
@@ -358,7 +426,7 @@ fn implicit_currency(q: &str, ctx: &EvalContext) -> Option<CalcResult> {
     }
     let expr = format!("{} {} to {preferred}", &c[1], &c[2]);
     let r = engine::evaluate_fend(&expr, ctx.rates.clone(), false)?;
-    Some(with_rates_age(r, ctx))
+    Some(with_rates_age(r, ctx.rates_age.as_deref()))
 }
 
 /// Shared calculator state: exchange-rate cache and refresh policy.
@@ -683,6 +751,54 @@ mod tests {
         let res = evaluate_query("3+3", &test_ctx());
         assert_eq!(res[0].value, "6");
         assert_eq!(res[0].kind, CalcKind::Math);
+    }
+
+    #[test]
+    fn arithmetic_does_not_need_clock_or_timezone() {
+        let results = evaluate("3+4*12", locale::NumberFormat::Point, None, None, |_| {
+            panic!("arithmetic requested the full evaluation context")
+        });
+        assert_eq!(results, [CalcResult::new("51", "3+4*12", CalcKind::Math)]);
+    }
+
+    #[test]
+    fn plain_arithmetic_matches_the_full_pipeline() {
+        // A word prefix forces the full pipeline, which strips it before evaluation.
+        for ctx in [test_ctx(), comma_ctx()] {
+            for query in [
+                "3",
+                "3+4*12",
+                "2\t+  2+",
+                "100 * (",
+                "-3.5 * (+2)",
+                "1,234 + 1",
+                "61,78*1,19",
+                "10/5/2",
+                "2^10",
+                "1/0",
+                "1..2+",
+                "3+)",
+            ] {
+                assert!(is_plain_arithmetic(query), "{query:?}");
+                assert_eq!(
+                    evaluate_query(query, &ctx),
+                    evaluate_query(&format!("calc {query}"), &ctx),
+                    "{query:?} in {:?}",
+                    ctx.number_format
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn numeric_date_offsets_keep_date_precedence() {
+        for query in ["2026-08-05 + 2", "2026-8-5-1"] {
+            assert_eq!(
+                evaluate_query(query, &test_ctx())[0].kind,
+                CalcKind::Date,
+                "{query}"
+            );
+        }
     }
 
     #[test]
