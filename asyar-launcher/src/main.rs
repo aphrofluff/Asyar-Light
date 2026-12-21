@@ -26,7 +26,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use slint::{
+    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -385,7 +387,12 @@ impl IconCache {
     fn complete(&self, id: &str, pixels: apps::IconPixels) {
         // A rescan may have dropped the app while the worker was busy.
         if let Some(icon) = self.by_id.get(id) {
-            icon.set_vec(vec![Image::from_rgba8_premultiplied(pixels)]);
+            let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                &pixels.rgba,
+                pixels.width,
+                pixels.height,
+            );
+            icon.set_vec(vec![Image::from_rgba8_premultiplied(buffer)]);
         }
     }
 }
@@ -939,8 +946,8 @@ impl App {
     }
 
     fn on_icon(&mut self, id: String, pixels: Option<apps::IconPixels>) {
-        if let Some(buffer) = pixels {
-            self.icons.complete(&id, buffer);
+        if let Some(pixels) = pixels {
+            self.icons.complete(&id, pixels);
         }
     }
 
@@ -1409,18 +1416,27 @@ mod tests {
             [("paint".into(), 48), ("notepad".into(), 48)]
         );
         assert_eq!(first.row_count(), 0);
-        let pixels = apps::IconPixels::new(48, 48);
-        let expected = Image::from_rgba8_premultiplied(pixels.clone());
-        cache.complete("paint", pixels);
+        // A non-square, translucent bitmap catches stride and alpha mistakes
+        // when the UI converts the worker's raw pixels into a Slint image.
+        let rgba = [32, 16, 8, 64, 0, 0, 0, 0];
+        let pixels = || apps::IconPixels {
+            width: 2,
+            height: 1,
+            rgba: rgba.to_vec(),
+        };
+        cache.complete("paint", pixels());
         assert_eq!(first, scrolled);
-        assert_eq!(scrolled.row_data(0), Some(expected));
+        let image = scrolled.row_data(0).unwrap();
+        let buffer = image.to_rgba8_premultiplied().unwrap();
+        assert_eq!((buffer.width(), buffer.height()), (2, 1));
+        assert_eq!(buffer.as_bytes(), rgba);
         assert_eq!(other.row_count(), 0);
         assert_eq!(cache.request("paint", 48), scrolled);
         assert!(rx.try_recv().is_err());
 
         // A rescan removed this app before its icon arrived.
         cache.by_id.remove("notepad");
-        cache.complete("notepad", apps::IconPixels::new(48, 48));
+        cache.complete("notepad", pixels());
         assert!(!cache.by_id.contains_key("notepad"));
     }
 
