@@ -116,15 +116,18 @@ fn patterns() -> &'static Patterns {
 /// Strip question wrappers without rewriting the expression. Shared with
 /// the cheap pre-filter so digit-less questions reach the same handlers.
 pub(crate) fn strip_question_scaffolding(mut query: &str) -> &str {
-    static PREFIXES: OnceLock<Regex> = OnceLock::new();
-    let prefixes = PREFIXES.get_or_init(|| {
-        Regex::new(
-            r"(?i)^(?:what\s+is|what's|whats|how\s+much\s+is|how\s+many|convert|calculate|calc)\s+",
-        )
-        .unwrap()
-    });
-    while let Some(prefix) = prefixes.find(query) {
-        query = &query[prefix.end()..];
+    // Every prefix requires whitespace. Skip regex compilation on the first app keystroke.
+    if query.contains(char::is_whitespace) {
+        static PREFIXES: OnceLock<Regex> = OnceLock::new();
+        let prefixes = PREFIXES.get_or_init(|| {
+            Regex::new(
+                r"(?i)^(?:what\s+is|what's|whats|how\s+much\s+is|how\s+many|convert|calculate|calc)\s+",
+            )
+            .unwrap()
+        });
+        while let Some(prefix) = prefixes.find(query) {
+            query = &query[prefix.end()..];
+        }
     }
     query.trim_end_matches(['?', '=', ' '])
 }
@@ -220,6 +223,19 @@ pub(crate) fn collapse_whitespace(query: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trims_punctuation_with_or_without_question_prefixes() {
+        assert_eq!(strip_question_scaffolding(""), "");
+        assert_eq!(strip_question_scaffolding("?==?"), "");
+        assert_eq!(strip_question_scaffolding("calc?"), "calc");
+        assert_eq!(strip_question_scaffolding("pi=?"), "pi");
+        assert_eq!(strip_question_scaffolding("pi ?= "), "pi");
+        assert_eq!(
+            strip_question_scaffolding("CaLc\u{2003}WHAT'S\u{a0}pi?="),
+            "pi"
+        );
+    }
 
     #[test]
     fn strips_question_scaffolding() {
