@@ -19,14 +19,15 @@ pub const DEFAULT_TTL_HOURS: f64 = 6.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RatesCache {
-    pub rates: HashMap<String, f64>,
+    /// Snapshots share this map even after a refresh replaces the cache.
+    pub rates: Arc<HashMap<String, f64>>,
     pub fetched_at_epoch_secs: u64,
 }
 
 impl RatesCache {
     pub fn new(rates: HashMap<String, f64>, now: SystemTime) -> Self {
         Self {
-            rates,
+            rates: Arc::new(rates),
             fetched_at_epoch_secs: now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
         }
     }
@@ -255,6 +256,47 @@ mod tests {
         let loaded = RatesCache::load(&path).unwrap();
         assert_eq!(loaded.fetched_at_epoch_secs, cache.fetched_at_epoch_secs);
         assert_eq!(loaded.rates.get("IQD"), Some(&1310.0));
+    }
+
+    #[test]
+    fn existing_rates_json_loads_and_saves_with_the_same_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rates.json");
+        let json = serde_json::json!({
+            "rates": {"USD": 1.0, "EUR": 0.9},
+            "fetched_at_epoch_secs": 1_000_000
+        });
+        std::fs::write(&path, json.to_string()).unwrap();
+        let cache = RatesCache::load(&path).unwrap();
+        assert_eq!(cache.rates["EUR"], 0.9);
+        cache.save(&path).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved, json);
+    }
+
+    #[test]
+    fn snapshots_share_stale_rates_and_survive_refresh() {
+        let state = CalculatorState::default();
+        let now = SystemTime::now();
+        let stale = RatesCache::new(sample_rates(), now - Duration::from_secs(7 * 3600));
+        *state.rates.write().unwrap() = Some(stale);
+        assert!(is_rates_stale(&state, now));
+        let (rates, age) = state.rates_snapshot();
+        let old = rates.unwrap();
+        assert_eq!(age.as_deref(), Some("7 hours ago"));
+        assert!(Arc::ptr_eq(&old, &state.rates_snapshot().0.unwrap()));
+
+        let mut updated = sample_rates();
+        updated.insert("EUR".to_string(), 0.95);
+        *state.rates.write().unwrap() = Some(RatesCache::new(updated, now));
+        assert!(!is_rates_stale(&state, now));
+        let (rates, age) = state.rates_snapshot();
+        let new = rates.unwrap();
+        assert_eq!(age.as_deref(), Some("just now"));
+        assert!(!Arc::ptr_eq(&old, &new));
+        assert_eq!(new["EUR"], 0.95);
+        assert_eq!(old["EUR"], 0.9);
     }
 
     #[test]
