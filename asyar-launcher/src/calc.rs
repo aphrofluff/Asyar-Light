@@ -50,22 +50,35 @@ impl Calculator {
         }
     }
 
+    /// The codes the downloaded rates can convert, if there are any.
+    pub fn currency_codes(&self) -> Vec<String> {
+        match self.state.rates.read().unwrap().as_ref() {
+            Some(cache) => cache.rates.keys().cloned().collect(),
+            None => Vec::new(),
+        }
+    }
+
     /// Whether a download of exchange rates is under way.
     pub fn is_fetching(&self) -> bool {
         self.state.fetching.load(Ordering::SeqCst)
     }
 
+    /// Whether any exchange rates are loaded, fresh or not.
+    pub fn has_rates(&self) -> bool {
+        self.state.rates.read().unwrap().is_some()
+    }
+
     /// Human-readable rates status for the settings view.
     pub fn rates_info(&self) -> String {
+        if self.state.fetching.load(Ordering::SeqCst) {
+            return "Downloading exchange rates\u{2026}".to_string();
+        }
         match self.state.rates.read().unwrap().as_ref() {
             Some(cache) => format!(
-                "{} currencies, updated {}",
+                "{} currencies, fetched {}",
                 cache.rates.len(),
                 cache.age_human(SystemTime::now())
             ),
-            None if self.state.fetching.load(Ordering::SeqCst) => {
-                "Downloading exchange rates…".to_string()
-            }
             None => "No exchange rates yet".to_string(),
         }
     }

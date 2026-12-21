@@ -43,7 +43,7 @@ impl RatesCache {
         self.age_secs(now) as f64 > ttl_hours * 3600.0
     }
 
-    /// When the rates were fetched, as a phrase that completes "updated …":
+    /// When the rates were fetched, as a phrase that completes "fetched …":
     /// `"just now"`, `"3 min ago"`, `"2 hours ago"`, `"1 day ago"`.
     pub fn age_human(&self, now: SystemTime) -> String {
         let secs = self.age_secs(now);

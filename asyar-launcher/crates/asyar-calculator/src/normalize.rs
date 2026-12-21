@@ -216,6 +216,33 @@ pub fn normalize(query: &str) -> String {
     s.trim().to_string()
 }
 
+/// Whether a query asks about money, as the calculator reads it: an amount
+/// with a currency code or symbol (`50 eur`, `$1k in iqd`, `120 usd to eur`).
+pub fn mentions_currency(query: &str) -> bool {
+    let s = normalize(query);
+    s.chars().any(|c| c.is_ascii_digit())
+        && s.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|t| t.chars().all(|c| c.is_ascii_alphabetic()) && is_currency_code(t))
+}
+
+/// Whether a query is an amount of money with no target (`50 eur`, `€50`,
+/// `1k usd`), which the calculator converts to the default currency.
+pub fn omits_currency_target(query: &str) -> bool {
+    let s = normalize(query);
+    let code_len = s
+        .chars()
+        .rev()
+        .take_while(char::is_ascii_alphabetic)
+        .count();
+    let (amount, code) = s.split_at(s.len() - code_len);
+    let amount = amount.trim();
+    amount.starts_with(|c: char| c.is_ascii_digit())
+        && amount
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == ',' || c == '.')
+        && is_currency_code(code)
+}
+
 pub(crate) fn collapse_whitespace(query: &str) -> String {
     query.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -235,6 +262,19 @@ mod tests {
             strip_question_scaffolding("CaLc\u{2003}WHAT'S\u{a0}pi?="),
             "pi"
         );
+    }
+
+    #[test]
+    fn tells_an_amount_without_a_target() {
+        assert!(omits_currency_target("50 eur"));
+        assert!(omits_currency_target("50EUR"));
+        assert!(omits_currency_target("\u{20AC}50"));
+        assert!(omits_currency_target("1k usd"));
+        assert!(!omits_currency_target("50 eur to xyz"));
+        assert!(!omits_currency_target("120 usd to eur"));
+        assert!(!omits_currency_target("50 xyz"));
+        assert!(!omits_currency_target("eur"));
+        assert!(!omits_currency_target("5 ft"));
     }
 
     #[test]
@@ -271,6 +311,19 @@ mod tests {
         assert_eq!(normalize("$100 in eur"), "100 USD in EUR");
         assert_eq!(normalize("€50 + $20 in gbp"), "50 EUR + 20 USD in GBP");
         assert_eq!(normalize("£9.99"), "9.99 GBP");
+    }
+
+    #[test]
+    fn tells_money_from_other_queries() {
+        assert!(mentions_currency("50 eur"));
+        assert!(mentions_currency("120 usd to eur"));
+        assert!(mentions_currency("$1k in iqd"));
+        assert!(mentions_currency("\u{20AC}50"));
+        assert!(mentions_currency("1m usd to eur"));
+        assert!(!mentions_currency("50 xyz"));
+        assert!(!mentions_currency("5 ft to cm"));
+        assert!(!mentions_currency("usd"));
+        assert!(!mentions_currency("notepad"));
     }
 
     #[test]

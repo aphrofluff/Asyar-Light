@@ -10,7 +10,7 @@ use windows::Win32::Foundation::{
     LRESULT, POINT, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_TRANSITIONS_FORCEDISABLED,
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_TRANSITIONS_FORCEDISABLED,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{
@@ -34,11 +34,12 @@ use windows::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, GetCursorPos, GetWindowLongPtrW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE, STYLESTRUCT,
+    AllowSetForegroundWindow, GetCursorPos, GetWindowLongPtrW, RemovePropW, SetForegroundWindow,
+    SetPropW, SetWindowLongPtrW, SetWindowPos, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE, STYLESTRUCT,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
-    WM_NCDESTROY, WM_STYLECHANGING, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-    WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    WM_NCACTIVATE, WM_NCDESTROY, WM_PAINT, WM_STYLECHANGING, WS_CAPTION, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    WS_THICKFRAME,
 };
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
@@ -116,6 +117,53 @@ pub fn launcher_ex_style(ex_style: u32) -> u32 {
 
 const LAUNCHER_SUBCLASS_ID: usize = 1;
 
+/// Marks a window that [`cloak_until_painted`] hid, until its next paint.
+const REVEAL_ON_PAINT: PCWSTR = w!("AsyarLight.RevealOnPaint");
+
+fn set_cloaked(hwnd: HWND, cloaked: bool) {
+    let flag: i32 = i32::from(cloaked);
+    // SAFETY: DWMWA_CLOAK takes a pointer to a BOOL-sized value. A failure
+    // (Windows 7) leaves the window uncloaked, as it was.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAK,
+            &flag as *const _ as *const c_void,
+            std::mem::size_of_val(&flag) as u32,
+        );
+    }
+}
+
+/// Keeps the next show of `hwnd` off the screen until it has been painted.
+///
+/// Windows puts a shown window, border and all, on screen at once, but its
+/// contents only arrive with the `WM_PAINT` that follows some time later:
+/// the hairline border would appear around an empty window and the launcher
+/// fill in after it. A cloaked window is still shown as far as Windows and
+/// the windowing library are concerned, so it is painted as usual; the
+/// launcher subclass ([`keep_as_launcher_popup`]) uncloaks it as soon as
+/// that first paint is done. Call while the window is hidden, after
+/// [`keep_as_launcher_popup`], and follow with [`reveal`] after a short
+/// wait in case no paint comes.
+pub fn cloak_until_painted(hwnd: HWND) {
+    // SAFETY: plain Win32 calls on a window this thread owns.
+    unsafe {
+        // Any non-null value marks the window; its own handle is one.
+        if SetPropW(hwnd, REVEAL_ON_PAINT, Some(HANDLE(hwnd.0))).is_ok() {
+            set_cloaked(hwnd, true);
+        }
+    }
+}
+
+/// Uncloaks a window that [`cloak_until_painted`] hid and that has not been
+/// painted yet. Does nothing otherwise.
+pub fn reveal(hwnd: HWND) {
+    // SAFETY: plain Win32 call on a window this thread owns.
+    if unsafe { RemovePropW(hwnd, REVEAL_ON_PAINT) }.is_ok_and(|data| !data.is_invalid()) {
+        set_cloaked(hwnd, false);
+    }
+}
+
 /// Makes [`launcher_style`] and [`launcher_ex_style`] stick. The windowing
 /// library rewrites the window's styles whenever it shows or hides it, so
 /// they are corrected as each change is made rather than patched afterwards,
@@ -162,6 +210,14 @@ unsafe extern "system" fn launcher_subclass(
     // SAFETY: for WM_STYLECHANGING, `lparam` points to a STYLESTRUCT that the
     // receiver may edit. The remaining calls forward to the next handler.
     unsafe {
+        if message == WM_NCACTIVATE {
+            // The popup has no frame, yet the default handling of activation
+            // still paints a classic "Asyar Light" title bar over the top of
+            // the window, which stays on screen until the next frame is
+            // drawn: a flash on every show. -1 tells DefWindowProc to leave
+            // the non-client area alone; activation itself is unaffected.
+            return DefSubclassProc(hwnd, message, wparam, LPARAM(-1));
+        }
         if message == WM_STYLECHANGING {
             if let Some(change) = (lparam.0 as *mut STYLESTRUCT).as_mut() {
                 if wparam.0 as i32 == GWL_STYLE.0 {
@@ -170,7 +226,14 @@ unsafe extern "system" fn launcher_subclass(
                     change.styleNew = launcher_ex_style(change.styleNew);
                 }
             }
+        } else if message == WM_PAINT {
+            // The windowing library draws the frame while it handles the
+            // paint, so once it returns the contents are in place.
+            let result = DefSubclassProc(hwnd, message, wparam, lparam);
+            reveal(hwnd);
+            return result;
         } else if message == WM_NCDESTROY {
+            let _ = RemovePropW(hwnd, REVEAL_ON_PAINT);
             let _ = RemoveWindowSubclass(hwnd, Some(launcher_subclass), LAUNCHER_SUBCLASS_ID);
         }
         DefSubclassProc(hwnd, message, wparam, lparam)
@@ -394,6 +457,90 @@ pub fn system_prefers_dark() -> bool {
     status.is_ok() && value == 0
 }
 
+/// The colours of a Windows Contrast theme, as `0xRRGGBB`.
+#[derive(Clone, Copy)]
+pub struct ContrastColors {
+    pub window: u32,
+    pub text: u32,
+    pub gray: u32,
+    pub highlight: u32,
+    pub highlight_text: u32,
+    pub button: u32,
+    pub button_text: u32,
+}
+
+/// The Contrast theme's colours, when one is on.
+pub fn contrast_colors() -> Option<ContrastColors> {
+    use windows::Win32::Graphics::Gdi::{
+        GetSysColor, COLOR_BTNFACE, COLOR_BTNTEXT, COLOR_GRAYTEXT, COLOR_HIGHLIGHT,
+        COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, SYS_COLOR_INDEX,
+    };
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+
+    // Debug builds can draw a Contrast palette without changing the
+    // system theme: one modelled on "Night sky", whose button text differs
+    // from its window text, or with `desert`, a light one.
+    #[cfg(debug_assertions)]
+    if let Some(preview) = std::env::var_os("ASYAR_LIGHT_CONTRAST_PREVIEW") {
+        return Some(if preview == "desert" {
+            ContrastColors {
+                window: 0xfffaef,
+                text: 0x3d3d3d,
+                gray: 0x676767,
+                highlight: 0x903909,
+                highlight_text: 0xfff5e3,
+                button: 0xfffaef,
+                button_text: 0x202020,
+            }
+        } else {
+            ContrastColors {
+                window: 0x000000,
+                text: 0xffffff,
+                gray: 0xa6a6a6,
+                highlight: 0xd6b4fd,
+                highlight_text: 0x2b2b2b,
+                button: 0x000000,
+                button_text: 0xffee32,
+            }
+        });
+    }
+
+    let mut hc = HIGHCONTRASTW {
+        cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `hc` is a HIGHCONTRASTW with its size set, as the call expects.
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            hc.cbSize,
+            Some(&mut hc as *mut HIGHCONTRASTW as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    if read.is_err() || !hc.dwFlags.contains(HCF_HIGHCONTRASTON) {
+        return None;
+    }
+    // Windows gives colours as 0x00BBGGRR.
+    let rgb = |index: SYS_COLOR_INDEX| {
+        // SAFETY: GetSysColor takes any colour index and has no other inputs.
+        let c = unsafe { GetSysColor(index) };
+        ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff)
+    };
+    Some(ContrastColors {
+        window: rgb(COLOR_WINDOW),
+        text: rgb(COLOR_WINDOWTEXT),
+        gray: rgb(COLOR_GRAYTEXT),
+        highlight: rgb(COLOR_HIGHLIGHT),
+        highlight_text: rgb(COLOR_HIGHLIGHTTEXT),
+        button: rgb(COLOR_BTNFACE),
+        button_text: rgb(COLOR_BTNTEXT),
+    })
+}
+
 /// Outcome of claiming the per-profile single-instance lock.
 pub enum Instance {
     /// This is the first instance. Keep the guard alive for the process lifetime.
@@ -527,6 +674,177 @@ mod tests {
         let ex_style = launcher_ex_style(0x0004_0118);
         assert_eq!(ex_style, 0x0000_0098, "tool window; always-on-top is kept");
         assert_eq!(launcher_ex_style(ex_style), ex_style);
+    }
+
+    #[test]
+    fn native_popup_keeps_its_frame_removed_across_style_changes() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+        };
+
+        // A private, hidden window: no profile, Start menu or network access.
+        // Exercise the actual subclass, not just the style bit helpers.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("Asyar frame regression"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            struct TestWindow(HWND);
+            impl Drop for TestWindow {
+                fn drop(&mut self) {
+                    unsafe {
+                        let _ = DestroyWindow(self.0);
+                    }
+                }
+            }
+            let _window = TestWindow(hwnd);
+            keep_as_launcher_popup(hwnd);
+            for _ in 0..3 {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW.0 as isize);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, WS_EX_APPWINDOW.0 as isize);
+                // Windows may add clipping bits to a top-level window.
+                let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+                assert_eq!(style & (WS_OVERLAPPEDWINDOW.0 | WS_POPUP.0), WS_POPUP.0);
+                assert_eq!(
+                    GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32,
+                    launcher_ex_style(WS_EX_APPWINDOW.0)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn activation_does_not_paint_a_title_bar() {
+        use std::sync::atomic::{AtomicIsize, Ordering};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SendMessageW, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+        };
+
+        // What reaches the default handling, recorded below the launcher's
+        // own subclass. 0 is never the value the subclass should pass on.
+        static SEEN: AtomicIsize = AtomicIsize::new(0);
+        unsafe extern "system" fn record(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+            _id: usize,
+            _data: usize,
+        ) -> LRESULT {
+            if message == WM_NCACTIVATE {
+                SEEN.store(lparam.0, Ordering::SeqCst);
+            }
+            unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+        }
+
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("Asyar activation regression"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            struct TestWindow(HWND);
+            impl Drop for TestWindow {
+                fn drop(&mut self) {
+                    unsafe {
+                        let _ = DestroyWindow(self.0);
+                    }
+                }
+            }
+            let _window = TestWindow(hwnd);
+            // Installed first, so it runs after the launcher's subclass.
+            assert!(SetWindowSubclass(hwnd, Some(record), 2, 0).as_bool());
+            keep_as_launcher_popup(hwnd);
+            for active in [1, 0] {
+                SEEN.store(0, Ordering::SeqCst);
+                SendMessageW(hwnd, WM_NCACTIVATE, Some(WPARAM(active)), Some(LPARAM(0)));
+                assert_eq!(
+                    SEEN.load(Ordering::SeqCst),
+                    -1,
+                    "DefWindowProc must be told not to repaint the frame"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cloaked_show_is_revealed_by_its_first_paint() {
+        use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetPropW, SendMessageW, WINDOW_EX_STYLE,
+            WS_OVERLAPPEDWINDOW,
+        };
+
+        unsafe fn cloaked(hwnd: HWND) -> bool {
+            let mut value: u32 = 0;
+            let _ = unsafe {
+                DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWA_CLOAKED,
+                    &mut value as *mut _ as *mut c_void,
+                    std::mem::size_of_val(&value) as u32,
+                )
+            };
+            value != 0
+        }
+
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("Asyar reveal regression"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            struct TestWindow(HWND);
+            impl Drop for TestWindow {
+                fn drop(&mut self) {
+                    unsafe {
+                        let _ = DestroyWindow(self.0);
+                    }
+                }
+            }
+            let _window = TestWindow(hwnd);
+            keep_as_launcher_popup(hwnd);
+            cloak_until_painted(hwnd);
+            assert!(!GetPropW(hwnd, REVEAL_ON_PAINT).is_invalid());
+            assert!(cloaked(hwnd), "the window must be cloaked before it shows");
+            SendMessageW(hwnd, WM_PAINT, None, None);
+            assert!(GetPropW(hwnd, REVEAL_ON_PAINT).is_invalid());
+            assert!(!cloaked(hwnd), "the first paint must uncloak the window");
+            // Later paints and the fallback leave an uncloaked window alone.
+            reveal(hwnd);
+            assert!(!cloaked(hwnd));
+        }
     }
 
     #[test]

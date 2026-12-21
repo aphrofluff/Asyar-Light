@@ -393,10 +393,10 @@ fn evaluate_with_retries(
 }
 
 /// Says how fresh the exchange rates behind a currency answer are:
-/// `120 USD to EUR · rates updated 3 min ago`.
+/// `120 USD to EUR · rates fetched 3 min ago`.
 fn with_rates_age(mut r: CalcResult, rates_age: Option<&str>) -> CalcResult {
     if let Some(age) = rates_age {
-        r.detail = format!("{} · rates updated {}", r.detail, age);
+        r.detail = format!("{} · rates fetched {}", r.detail, age);
     }
     r
 }

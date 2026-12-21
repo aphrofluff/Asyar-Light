@@ -16,8 +16,10 @@
 //   * One icon column (starting at `Metrics.gutter`) and one text column
 //     (starting at `Metrics.text-x`) are shared by the bar, every row and the
 //     settings form, so nothing drifts. Everything reads from the left.
-//   * Type scale: 32 (a lone answer), 24 (an answer among results), 18 (the
-//     bar), 15 (content), 13 (supporting), 12 (section labels), 11 (key caps).
+//   * Type scale: 32 (a lone answer), 20 (an answer among results), 18 (the
+//     bar), 15 (content), 14 (settings group headers), 13 (supporting),
+//     12 (section labels, settings key caps), 11 (key caps in hints).
+//   * In search, the footer appears only to report something.
 //   * Supporting lines are captions, not sentences: no full stop at the end.
 
 export enum RowKind {
@@ -25,15 +27,11 @@ export enum RowKind {
     result,
     /// A calculator answer among other results: the value is the headline.
     answer,
-    /// A calculator answer with the list to itself: the same card, larger,
-    /// with the question over the value.
+    /// A calculator answer with the list to itself: a card, with the
+    /// question over the value.
     hero,
-    /// Something to deal with, such as a hotkey that is not working. Selectable.
-    notice,
     /// A message with the list to itself, such as "No results". Not selectable.
     note,
-    /// Nothing typed and nothing used yet: examples to try. Not selectable.
-    welcome,
 }
 
 export enum Tone { neutral, good, warn, bad }
@@ -46,17 +44,49 @@ export struct Row {
     /// What a lone answer answers ("120 USD to EUR"), shown over it.
     expression: string,
     subtitle: string,
-    /// Muted label on the right, e.g. "Command".
+    /// Muted label on the right: "Command", or the question an answer among
+    /// results answers when it is not simply what was typed.
     tag: string,
-    /// Section label drawn above the row; empty when the row continues a section.
-    header: string,
-    icon: image,
-    has-icon: bool,
+    /// What Enter does to an answer ("Copy"). A lone answer always shows it;
+    /// an answer among results shows it in place of its tag while selected.
+    action: string,
+    /// The answer has just been copied; the tag confirms it.
+    done: bool,
+    /// Where the row stands in the whole list ("11 of 50"), for assistive
+    /// technology; empty when the list is one row.
+    position: string,
+    icon: [image],
     glyph: string,
+    /// The note's complete spoken description, also used for announcements.
+    description: string,
+}
+
+/// A currency offered while the default currency is typed.
+export struct CurrencyOption {
+    code: string,
+    name: string,
+}
+
+/// Where the currency picker opens: the field's top-right corner and
+/// height, in window coordinates, recorded as the field is typed in.
+global PickerAnchor {
+    in-out property <length> right;
+    in-out property <length> top;
+    in-out property <length> field-height;
 }
 
 export global Theme {
     in-out property <bool> dark: false;
+    /// A Windows Contrast theme is on: everything is drawn in its colours,
+    /// set from the system's.
+    in-out property <bool> contrast: false;
+    in-out property <color> sys-window: #000000;
+    in-out property <color> sys-text: #ffffff;
+    in-out property <color> sys-gray: #a6a6a6;
+    in-out property <color> sys-highlight: #8ee3f0;
+    in-out property <color> sys-highlight-text: #263b50;
+    in-out property <color> sys-button: #000000;
+    in-out property <color> sys-button-text: #ffffff;
     /// "Segoe Fluent Icons" on Windows 11, "Segoe MDL2 Assets" before that.
     in property <string> icon-font: "Segoe MDL2 Assets";
     /// "Segoe UI Variable Text" on Windows 11, "Segoe UI" before that.
@@ -64,42 +94,85 @@ export global Theme {
     /// For 18px and up: "Segoe UI Variable Display" on Windows 11.
     in property <string> display-font: "Segoe UI";
 
-    out property <color> bg: dark ? #1c1d21 : #fbfbfc;
-    out property <color> fg: dark ? #f2f3f5 : #1a1b1f;
-    out property <color> fg-muted: dark ? #a6a8b2 : #5b5d68;
-    out property <color> line: dark ? #2e2f36 : #e7e8ec;
-    out property <color> line-strong: dark ? #3d3e46 : #d3d5db;
+    out property <color> bg: contrast ? sys-window : (dark ? #1c1d21 : #fbfbfc);
+    out property <color> fg: contrast ? sys-text : (dark ? #f2f3f5 : #1a1b1f);
+    out property <color> fg-muted: contrast ? sys-text : (dark ? #a6a8b2 : #5b5d68);
+    /// Placeholder text remains distinct from entered text in Contrast themes.
+    out property <color> placeholder: contrast ? sys-gray : fg-muted;
+    out property <color> line: contrast ? sys-gray : (dark ? #2e2f36 : #e7e8ec);
+    out property <color> line-strong: contrast ? sys-text : (dark ? #3d3e46 : #d3d5db);
     /// Behind the settings cards: a tone down from `bg`, so the cards lift off it.
-    out property <color> page: dark ? #18191c : #f3f3f5;
-    out property <color> card-edge: dark ? #2e2f36 : #e3e4e8;
+    out property <color> page: contrast ? sys-window : (dark ? #18191c : #f3f3f5);
+    out property <color> card-edge: contrast ? sys-text : (dark ? #2e2f36 : #e3e4e8);
     /// Edges that have to be seen to use a control: 3:1 on `bg`.
-    out property <color> outline: dark ? #73757f : #80828c;
-    out property <color> accent: dark ? #82aaff : #2456d8;
-    out property <color> accent-soft: dark ? #82aaff2e : #2456d81f;
-    out property <color> on-accent: dark ? #14161b : #ffffff;
+    out property <color> outline: contrast ? sys-text : (dark ? #73757f : #80828c);
+    out property <color> accent: contrast ? sys-highlight : (dark ? #82aaff : #2456d8);
+    out property <color> accent-soft: contrast ? sys-highlight : (dark ? #82aaff2e : #2456d81f);
+    out property <color> on-accent: contrast ? sys-highlight-text : (dark ? #14161b : #ffffff);
     /// Something needs attention but still works.
-    out property <color> warn: dark ? #f2b866 : #8f5200;
+    out property <color> warn: contrast ? sys-text : (dark ? #f2b866 : #8f5200);
     // Icon tiles are opaque, so they look the same on a selected row as on a plain one.
-    out property <color> tile: dark ? #303136 : #ebebed;
-    out property <color> tile-accent: dark ? #2e3a56 : #dfe6f9;
-    out property <color> tile-warn: dark ? #4b3f2c : #f1e4d2;
+    out property <color> tile: contrast ? sys-window : (dark ? #303136 : #ebebed);
+    out property <color> tile-accent: contrast ? sys-window : (dark ? #2e3a56 : #dfe6f9);
     /// Something entered is not valid. The Windows "critical" colours.
-    out property <color> danger: dark ? #ff99a4 : #c42b1c;
+    out property <color> danger: contrast ? sys-text : (dark ? #ff99a4 : #c42b1c);
 
     // Fills are the text colour at low opacity, so they sit on any surface.
     // The selected row's is light: the accent marker does the pointing, and
     // a grey strong enough to do it alone reads as a slab.
-    out property <color> fill-hover: dark ? #ffffff0b : #00000008;
-    out property <color> fill-selected: dark ? #ffffff17 : #00000012;
-    out property <color> fill-control: dark ? #ffffff0d : #0000000a;
-    out property <color> fill-control-hover: dark ? #ffffff17 : #00000012;
-    out property <color> fill-pressed: dark ? #ffffff08 : #00000018;
-    out property <color> fill-raised: dark ? #ffffff24 : #ffffff;
-    out property <color> fill-key: dark ? #ffffff14 : #0000000f;
+    out property <color> fill-hover: contrast ? transparent : (dark ? #ffffff12 : #0000000b);
+    out property <color> fill-selected: contrast ? transparent : (dark ? #ffffff1c : #0000001a);
+    out property <color> fill-control: contrast ? transparent : (dark ? #ffffff0d : #0000000a);
+    out property <color> fill-control-hover: contrast ? transparent : (dark ? #ffffff17 : #00000012);
+    out property <color> fill-pressed: contrast ? transparent : (dark ? #ffffff08 : #00000018);
+    out property <color> fill-raised: contrast ? sys-window : (dark ? #ffffff24 : #ffffff);
+    out property <color> fill-key: contrast ? transparent : (dark ? #ffffff14 : #0000000f);
     /// A group of settings: a step up from the page.
-    out property <color> fill-card: dark ? #ffffff08 : #ffffff;
-    /// Somewhere to type: a step down from the page, where a button is a step up.
-    out property <color> fill-field: dark ? #00000052 : #ffffff;
+    out property <color> fill-card: contrast ? sys-window : (dark ? #242529 : #ffffff);
+    /// Buttons, the Windows 11 way: a step up from the surface, with an
+    /// edge that is a touch heavier along the bottom.
+    out property <color> fill-button: contrast ? sys-button : (dark ? #ffffff0f : #fdfdfd);
+    out property <color> fill-button-hover: contrast ? sys-button : (dark ? #ffffff17 : #f6f6f7);
+    out property <color> button-edge: contrast ? sys-button-text : (dark ? #ffffff33 : #b8bac1);
+    /// The heavier edge: along the bottom in light, along the top in dark.
+    out property <color> button-accent-edge: contrast ? sys-button-text : (dark ? #ffffff40 : #8d8f98);
+    /// The chosen segment of a segmented control.
+    out property <color> segment-edge: contrast ? sys-highlight : (dark ? #7b7d85 : #80828c);
+    /// Key caps keep an edge on any surface, a selected row included.
+    out property <color> key-edge: contrast ? sys-text : (dark ? #4a4b51 : #c4c5ca);
+    /// Key legends: 11-12 px, so a step brighter than muted text in dark,
+    /// where they sit on the selection's fill.
+    out property <color> key-fg: contrast ? sys-text : (dark ? #afb1bc : #5b5d68);
+    /// Somewhere to type: a step up at rest, with a 3:1 stroke along the
+    /// bottom; while typing, the surface the text sits on.
+    out property <color> fill-field: contrast ? sys-window : (dark ? #1b1c20 : #ffffff);
+    out property <color> fill-field-focus: contrast ? sys-window : (dark ? #18191c : #ffffff);
+    /// A flyout over the settings form: a step above the card, as
+    /// Windows 11 lifts a menu off the surface it opens from.
+    out property <color> fill-flyout: contrast ? sys-window : (dark ? #2c2d32 : #ffffff);
+    /// The scroll thumb, 3:1 or better against its track as well as the list.
+    out property <color> scroll-thumb: contrast ? sys-text : (dark ? #8d8f99 : #6e707a);
+    out property <color> scroll-track: contrast ? sys-gray : (dark ? #3d3e46 : #d6d6d6);
+    /// Selected text: on the accent where the accent is solid.
+    out property <color> selection-fg: contrast ? sys-highlight-text : fg;
+    /// Text on `accent-soft`: the accent, or highlight text where the
+    /// fill is the solid highlight.
+    out property <color> on-accent-soft: contrast ? sys-highlight-text : accent;
+    /// A button's label, and one that is unavailable, as Windows draws them.
+    out property <color> button-text: contrast ? sys-button-text : fg;
+    out property <color> button-text-disabled: contrast ? sys-gray : fg.with-alpha(0.45);
+    /// Something shown that does nothing now, such as a hotkey another app holds.
+    /// Keys that are saved but do nothing: the secondary text colour, as
+    /// the warning beside them carries the state.
+    out property <color> fg-disabled: contrast ? sys-gray : fg-muted;
+}
+
+/// The settings control that last took keyboard focus, in window
+/// coordinates, so the settings form can scroll it into view.
+global Reveal {
+    in-out property <length> y;
+    in-out property <length> height;
+    in-out property <int> serial;
 }
 
 export global Metrics {
@@ -114,17 +187,19 @@ export global Metrics {
     /// Window edge to the text column: gutter + icon + 12px.
     out property <length> text-x: 64px;
     out property <length> bar: 60px;
+    /// Every result, an answer among apps included.
     out property <length> row: 48px;
-    /// An answer or a notice. With its label it takes the room of two rows
-    /// (28 + 68 = 2 x 48), which is what makes mixed lists end on a whole row.
-    out property <length> tall-row: 68px;
-    /// A lone answer. With its label it takes the room of four rows (28 + 164).
-    out property <length> hero-row: 164px;
+    /// A lone answer: two lines of text with 16px above and below.
+    out property <length> hero-row: 96px;
+    /// A message with the list to itself, such as "No results".
+    out property <length> note: 72px;
     out property <length> header: 28px;
     /// The body, between the bar and the footer: for the list, its insets,
     /// one section label and eight rows. The settings form fits the same space.
-    out property <length> body: 428px;
+    out property <length> body: 433px;
     out property <length> footer: 40px;
+    /// Settings' footer holds a button, with room for its focus ring.
+    out property <length> settings-footer: 56px;
     /// A setting with a caption under its label, and one without.
     out property <length> setting-row: 52px;
     out property <length> setting-row-short: 44px;
@@ -147,9 +222,9 @@ component Divider inherits Rectangle {
 }
 
 component SectionLabel inherits Text {
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 600;
-    color: Theme.fg-muted;
+    color: Theme.fg;
     vertical-alignment: center;
     accessible-role: none;
 }
@@ -158,34 +233,49 @@ component SectionLabel inherits Text {
 component Tile inherits Rectangle {
     in property <string> glyph;
     in property <RowKind> kind;
+    /// On a selected row, whose fill in light is as pale as the tile.
+    in property <bool> on-selected;
     property <bool> answer: root.kind == RowKind.answer || root.kind == RowKind.hero;
     width: Metrics.icon;
     height: Metrics.icon;
     border-radius: Metrics.radius;
-    background: root.answer ? Theme.tile-accent : (root.kind == RowKind.notice ? Theme.tile-warn : Theme.tile);
+    background: root.answer ? Theme.tile-accent : Theme.tile;
+    border-width: root.on-selected && !Theme.dark && !Theme.contrast ? 1phx : 0px;
+    border-color: Theme.line-strong;
     Icon {
         text: root.glyph;
-        color: root.answer ? Theme.accent : (root.kind == RowKind.notice ? Theme.warn : Theme.fg);
+        color: root.answer ? Theme.accent : Theme.fg;
     }
 }
 
 component KeyCap inherits Rectangle {
     in property <string> label;
-    // A comma on its own is a speck at this size and hangs below the middle:
-    // draw it larger and lifted to where a key's legend is expected.
+    /// 20 in hints, 24 beside settings controls.
+    in property <length> size: 20px;
+    /// The keys are saved but do nothing, such as a hotkey another app holds.
+    in property <bool> dim;
+    /// Shown beside a button: a label, so no edge and a lighter fill.
+    in property <bool> flat;
+    /// Drawn on the solid highlight, as in a pressed Contrast action.
+    in property <bool> on-accent;
+    /// Held while recording, not yet saved: outlined in the accent.
+    in property <bool> pending;
+    // A comma or full stop on its own is a speck at this size and hangs below
+    // the middle: draw it larger, heavier and lifted to where a legend sits.
     property <bool> speck: root.label == "," || root.label == ".";
-    height: 20px;
-    width: max(20px, cap.preferred-width + 10px);
+    property <length> text-size: root.size > 20px ? 12px : 11px;
+    height: root.size;
+    width: max(root.size, cap.preferred-width + 10px);
     border-radius: Metrics.radius;
-    border-width: 1phx;
-    border-color: Theme.line-strong;
-    background: Theme.fill-key;
+    border-width: root.pending || root.dim || !root.flat || Theme.contrast ? 1phx : 0px;
+    border-color: root.pending ? Theme.accent : (root.on-accent ? Theme.on-accent : (root.dim ? Theme.line-strong : Theme.key-edge));
+    background: root.pending || root.on-accent || root.dim ? transparent : (root.flat ? Theme.fill-control : Theme.fill-key);
     cap := Text {
-        y: (parent.height - self.height) / 2 - (root.speck ? 4px : 0px);
+        y: (parent.height - self.height) / 2 - (root.speck ? root.size / 4 : 0px);
         text: root.label;
-        font-size: root.speck ? 16px : 11px;
+        font-size: root.speck ? root.text-size * 2 : root.text-size;
         font-weight: 600;
-        color: Theme.fg-muted;
+        color: root.on-accent ? Theme.on-accent : (root.dim ? Theme.fg-disabled : (root.speck ? Theme.fg : Theme.key-fg));
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -194,8 +284,9 @@ component KeyCap inherits Rectangle {
 /// Drawn 3px outside the control it belongs to. Callers pass that control's size.
 component FocusRing inherits Rectangle {
     in property <bool> shown;
-    /// The control is busy: it keeps the focus, but the ring stops calling for it.
-    in property <bool> quiet;
+    /// The control is busy: the ring stays, as quiet as the control.
+    in property <bool> dim;
+
     in property <length> radius: Metrics.radius;
     in property <length> around-width;
     in property <length> around-height;
@@ -205,8 +296,17 @@ component FocusRing inherits Rectangle {
     height: root.around-height + 6px;
     border-radius: root.radius + 3px;
     border-width: 2px;
-    border-color: root.quiet ? Theme.outline : Theme.accent;
+    border-color: root.dim ? Theme.outline : Theme.fg;
     visible: root.shown;
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: root.radius + 1px;
+        border-width: 1px;
+        border-color: Theme.bg;
+    }
 }
 
 /// "Open app [Enter]": what a key does. Clicking it does the same thing.
@@ -214,13 +314,18 @@ component Hint inherits Rectangle {
     in property <string> label;
     in property <[string]> keys;
     in property <bool> strong;
+    /// The remedy for something reported: the accent colour.
+    in property <bool> accent;
     callback clicked;
     // Room around the content for the hover fill. Callers place hints edge
     // to edge and allow for this, so the content itself sits on the grid.
     out property <length> pad: 8px;
+    property <bool> inverted: Theme.contrast && touch.pressed;
     width: content.preferred-width + 2 * root.pad;
     border-radius: Metrics.radius;
-    background: touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-control-hover : transparent);
+    background: Theme.contrast && touch.pressed ? Theme.accent : (touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-control-hover : transparent));
+    border-width: Theme.contrast && touch.has-hover && !touch.pressed ? 1px : 0px;
+    border-color: Theme.fg;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {
@@ -239,7 +344,7 @@ component Hint inherits Rectangle {
         Text {
             text: root.label;
             font-size: 13px;
-            color: root.strong ? Theme.fg : Theme.fg-muted;
+            color: root.inverted ? Theme.on-accent : (root.accent ? Theme.accent : (root.strong ? Theme.fg : Theme.fg-muted));
             vertical-alignment: center;
         }
 
@@ -249,6 +354,7 @@ component Hint inherits Rectangle {
                 alignment: center;
                 KeyCap {
                     label: key;
+                    on-accent: root.inverted;
                 }
             }
         }
@@ -262,13 +368,14 @@ component Thumb inherits Rectangle {
     in property <float> share;
     in property <length> top;
     in property <length> bottom;
+    in property <length> thickness: 2px;
     property <length> track: root.bottom - root.top;
     property <length> length: max(24px, root.track * root.share);
     y: root.top + (root.track - root.length) * root.position;
-    width: 2px;
+    width: root.thickness;
     height: root.length;
-    border-radius: 1px;
-    background: Theme.outline;
+    border-radius: root.thickness / 2;
+    background: Theme.scroll-thumb;
 }
 
 /// An answer's number, with its unit set apart in a quieter voice.
@@ -276,11 +383,13 @@ component Value inherits HorizontalLayout {
     in property <string> number;
     in property <string> unit;
     in property <length> size: 24px;
+    /// On a Contrast selection: highlight text on the highlight.
+    in property <bool> inverted;
     spacing: root.size / 4;
     Text {
         horizontal-stretch: 0;
         text: root.number;
-        color: Theme.fg;
+        color: root.inverted ? Theme.on-accent : Theme.fg;
         font-family: Theme.display-font;
         font-size: root.size;
         font-weight: 600;
@@ -291,10 +400,51 @@ component Value inherits HorizontalLayout {
     if root.unit != "": Text {
         horizontal-stretch: 0;
         text: root.unit;
-        color: Theme.fg-muted;
+        color: root.inverted ? Theme.on-accent : Theme.fg-muted;
         font-family: Theme.display-font;
         font-size: root.size;
         font-weight: 400;
+        vertical-alignment: center;
+    }
+}
+
+/// What sits at the right of a row: a muted tag such as "Command"; for an
+/// answer that Enter would copy, "Copy" and the Enter key; and once it has
+/// been copied, a confirmation in the accent colour, in the same place.
+component RowTag inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> action;
+    in property <bool> show-action;
+    in property <bool> done;
+    /// On a Contrast selection: highlight text on the highlight.
+    in property <bool> inverted;
+    spacing: 6px;
+    // Packed against the right edge, whatever room the row gives it.
+    alignment: end;
+    horizontal-stretch: 0;
+    if root.done: Text {
+        text: "Copied";
+        color: root.inverted ? Theme.on-accent : Theme.accent;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    if !root.done && root.show-action: Text {
+        text: root.action;
+        color: root.inverted ? Theme.on-accent : Theme.fg-muted;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    if !root.done && root.show-action: VerticalLayout {
+        alignment: center;
+        KeyCap {
+            label: "Enter";
+            on-accent: root.inverted;
+        }
+    }
+    if !root.done && !root.show-action: Text {
+        text: root.text;
+        color: root.inverted ? Theme.on-accent : Theme.fg-muted;
+        font-size: 13px;
         vertical-alignment: center;
     }
 }
@@ -305,26 +455,26 @@ component ResultRow inherits Rectangle {
     callback clicked;
 
     property <bool> hero: root.data.kind == RowKind.hero;
+    /// Selected in a Contrast theme: drawn in highlight text on the highlight.
+    property <bool> inverted: Theme.contrast && root.is-selected && !root.hero;
     property <bool> answer: root.hero || root.data.kind == RowKind.answer;
-    property <bool> tall: root.data.kind != RowKind.result;
-    property <length> label-height: root.data.header != "" ? Metrics.header : 0px;
-    height: root.label-height + (root.hero ? Metrics.hero-row : (root.tall ? Metrics.tall-row : Metrics.row));
-
-    if root.data.header != "": SectionLabel {
-        x: Metrics.gutter - Metrics.inset;
-        y: 4px;
-        height: Metrics.header - 4px;
-        text: root.data.header;
-    }
+    height: root.hero ? Metrics.hero-row : Metrics.row;
 
     Rectangle {
-        y: root.label-height;
-        height: parent.height - root.label-height;
         border-radius: Metrics.radius;
-        background: root.is-selected ? Theme.fill-selected : (touch.has-hover ? Theme.fill-hover : transparent);
+        // A lone answer is not drawn as a selection: with nothing else to
+        // choose, there is nothing to point at. It answers the pointer like
+        // any row.
+        background: !root.hero && root.is-selected ? (Theme.contrast ? Theme.accent : Theme.fill-selected) : (touch.has-hover ? Theme.fill-hover : transparent);
+        border-width: Theme.contrast && !(root.is-selected && !root.hero) && touch.has-hover ? 1px : 0px;
+        border-color: Theme.fg;
         accessible-role: list-item;
-        accessible-label: (root.hero && root.data.expression != "" ? root.data.expression + ": " : "") + root.data.title + (root.data.unit == "" ? "" : " " + root.data.unit) + (root.data.subtitle == "" ? "" : ", " + root.data.subtitle);
+        accessible-label: (root.data.expression != "" ? root.data.expression + " " : "") + root.data.title + (root.data.unit == "" ? "" : " " + root.data.unit) + (root.data.done ? ", copied" : (root.data.tag == "" ? "" : ", " + root.data.tag)) + (root.data.action == "" || root.data.done || !(root.is-selected || root.hero) ? "" : ", Enter to " + root.data.action) + (root.data.position == "" ? "" : ", " + root.data.position);
+        accessible-item-selectable: !root.hero;
         accessible-item-selected: root.is-selected;
+        accessible-action-default => {
+            root.clicked();
+        }
 
         touch := TouchArea {
             clicked => {
@@ -332,75 +482,136 @@ component ResultRow inherits Rectangle {
             }
         }
 
-        // The one accent in the view: a marker on the selected row.
-        if root.is-selected: Rectangle {
+        // The one accent in a list: a marker on the selected row.
+        if root.is-selected && !root.hero && !Theme.contrast: Rectangle {
             x: 0;
-            width: 4px;
-            height: root.hero ? 40px : (root.tall ? 24px : 16px);
-            border-radius: 2px;
+            width: 3px;
+            height: 16px;
+            border-radius: 1.5px;
             background: Theme.accent;
         }
 
-        HorizontalLayout {
-            padding-left: Metrics.gutter - Metrics.inset;
-            padding-right: Metrics.gutter - Metrics.inset;
-            spacing: Metrics.text-x - Metrics.gutter - Metrics.icon;
-            VerticalLayout {
-                alignment: center;
-                if root.data.has-icon: Image {
-                    source: root.data.icon;
-                    width: Metrics.icon;
-                    height: Metrics.icon;
-                    image-rendering: smooth;
-                }
-                if !root.data.has-icon: Tile {
-                    glyph: root.data.glyph;
-                    kind: root.data.kind;
-                }
-            }
+        // A lone answer: the question over the answer, on the text column.
+        // Anything more (how old the rates are) sits opposite the question,
+        // and what Enter does opposite the answer.
+        if root.hero: Rectangle {
+        Tile {
+            x: Metrics.gutter - Metrics.inset;
+            y: hero-text.y + answer-line.y + (answer-line.height - self.height) / 2 + 2px;
+            glyph: root.data.glyph;
+            kind: root.data.kind;
+        }
 
-            VerticalLayout {
-                alignment: center;
-                spacing: root.hero ? 6px : 2px;
-                horizontal-stretch: 1;
-                // Alone, an answer has room to say what it answers.
-                if root.hero && root.data.expression != "": Text {
+        hero-text := VerticalLayout {
+            x: Metrics.text-x - Metrics.inset;
+            width: parent.width - self.x - (Metrics.gutter - Metrics.inset);
+            alignment: center;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 16px;
+                Text {
+                    horizontal-stretch: 1;
                     text: root.data.expression;
                     color: Theme.fg-muted;
                     font-size: 15px;
                     overflow: elide;
                 }
-                if root.answer: HorizontalLayout {
-                    Value {
-                        number: root.data.title;
-                        unit: root.data.unit;
-                        size: root.hero ? 32px : 24px;
-                    }
 
-                    Rectangle {
-                        horizontal-stretch: 1;
-                    }
-                }
-                if !root.answer: Text {
-                    text: root.data.title;
-                    color: Theme.fg;
-                    font-size: 15px;
-                    font-weight: 500;
-                    overflow: elide;
-                }
-                if root.data.subtitle != "": Text {
-                    text: root.data.subtitle;
+                // How old the rates are, opposite the question, on the
+                // right edge the Enter key cap below keeps.
+                if root.data.tag != "": Text {
+                    horizontal-stretch: 0;
+                    text: root.data.tag;
                     color: Theme.fg-muted;
                     font-size: 13px;
-                    overflow: elide;
+                    vertical-alignment: bottom;
                 }
             }
 
-            if root.data.tag != "": Text {
-                text: root.data.tag;
-                color: Theme.fg-muted;
-                font-size: 13px;
+            answer-line := HorizontalLayout {
+                spacing: 16px;
+                Value {
+                    number: root.data.title;
+                    unit: root.data.unit;
+                    size: 32px;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                // Centred on the answer's line, as the tile is.
+                RowTag {
+                    action: root.data.action;
+                    show-action: root.data.action != "";
+                    done: root.data.done;
+                }
+            }
+        }
+        }
+
+        if !root.hero: HorizontalLayout {
+            padding-left: Metrics.gutter - Metrics.inset;
+            padding-right: Metrics.gutter - Metrics.inset;
+            spacing: Metrics.text-x - Metrics.gutter - Metrics.icon;
+            VerticalLayout {
+                alignment: center;
+                if root.data.icon.length > 0: Image {
+                    source: root.data.icon[0];
+                    width: Metrics.icon;
+                    height: Metrics.icon;
+                    image-rendering: smooth;
+                }
+                if root.data.icon.length == 0: Tile {
+                    glyph: root.data.glyph;
+                    kind: root.data.kind;
+                    on-selected: root.is-selected;
+                }
+            }
+
+            if root.answer: HorizontalLayout {
+                horizontal-stretch: 1;
+                // A word space at 15px, so `pi ≈ 3.14` is spaced evenly.
+                spacing: 5px;
+                if root.data.expression != "": Rectangle {
+                    horizontal-stretch: 0;
+                    width: min(question.preferred-width, 280px);
+                    // 15px beside 20px: centred, it rides 2px high; lowered
+                    // by that, the two share a baseline.
+                    question := Text {
+                        y: 2px;
+                        width: parent.width;
+                        height: parent.height;
+                        text: root.data.expression;
+                        color: root.inverted ? Theme.on-accent : Theme.fg-muted;
+                        font-size: 15px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                Value {
+                    horizontal-stretch: 1;
+                    number: root.data.title;
+                    unit: root.data.unit;
+                    size: 20px;
+                    inverted: root.inverted;
+                }
+            }
+            if !root.answer: Text {
+                horizontal-stretch: 1;
+                text: root.data.title;
+                color: root.inverted ? Theme.on-accent : Theme.fg;
+                font-size: 15px;
+                font-weight: 500;
                 vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.data.tag != "" || root.data.done || (root.is-selected && root.data.action != ""): RowTag {
+                inverted: root.inverted;
+                text: root.data.tag;
+                action: root.data.action;
+                show-action: root.is-selected && root.data.action != "";
+                done: root.data.done;
             }
         }
     }
@@ -409,23 +620,42 @@ component ResultRow inherits Rectangle {
 /// A message with the list to itself: nothing found, or still looking.
 component NoteStage inherits Rectangle {
     in property <Row> data;
+    callback acted();
+    property <bool> fixable: root.data.action != "";
     accessible-role: text;
-    accessible-label: root.data.title + ", " + root.data.subtitle;
+    accessible-label: root.data.description;
+    if root.fixable: Icon {
+        x: Metrics.gutter;
+        width: Metrics.icon;
+        // On the title's line.
+        y: (parent.height - 6px) / 2 - 20px - 2px;
+        height: 22px;
+        text: root.data.glyph;
+        color: Theme.warn;
+    }
+    if root.fixable: fix := Hint {
+        x: parent.width - self.width - (Metrics.gutter - self.pad);
+        y: (parent.height - self.height) / 2;
+        height: 28px;
+        label: root.data.action;
+        keys: ["Enter"];
+        accent: true;
+        clicked => {
+            root.acted();
+        }
+    }
     VerticalLayout {
         alignment: center;
-        padding-left: Metrics.gutter;
-        padding-right: Metrics.gutter;
-        spacing: 8px;
-        if root.data.glyph != "": Icon {
-            height: 32px;
-            text: root.data.glyph;
-            font-size: 24px;
-        }
+        padding-left: Metrics.text-x;
+        padding-right: root.fixable ? 180px : Metrics.gutter;
+        // Text boxes carry more room below the ink than above it: lifted
+        // 3px, the two lines sit on the middle.
+        padding-bottom: 6px;
+        spacing: 4px;
         Text {
             text: root.data.title;
             color: Theme.fg;
             font-size: 15px;
-            horizontal-alignment: center;
             overflow: elide;
         }
 
@@ -433,94 +663,7 @@ component NoteStage inherits Rectangle {
             text: root.data.subtitle;
             color: Theme.fg-muted;
             font-size: 13px;
-            horizontal-alignment: center;
             overflow: elide;
-        }
-    }
-}
-
-/// Something to try. Clicking it types it.
-component Chip inherits Rectangle {
-    in property <string> text;
-    /// Chosen with the arrow keys; Enter will type it.
-    in property <bool> current;
-    callback clicked;
-    height: Metrics.control;
-    width: label.preferred-width + 24px;
-    border-radius: Metrics.radius;
-    border-width: root.current ? 2px : 1phx;
-    border-color: root.current ? Theme.accent : Theme.line-strong;
-    background: touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-control-hover : Theme.fill-control);
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => {
-        root.clicked();
-    }
-    touch := TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-
-    label := Text {
-        text: root.text;
-        font-size: 13px;
-        color: Theme.fg;
-    }
-}
-
-/// Nothing typed and no history yet. The one thing a newcomer has to learn
-/// is how to get back here, so that comes first; then what can be typed.
-component WelcomeStage inherits Rectangle {
-    in property <[string]> hotkey;
-    in property <[string]> examples;
-    /// The example chosen with the arrow keys, or -1.
-    in property <int> current: -1;
-    callback try(string);
-    VerticalLayout {
-        alignment: center;
-        spacing: 28px;
-        HorizontalLayout {
-            alignment: center;
-            spacing: 8px;
-            Text {
-                text: "Open Asyar Light from anywhere with";
-                color: Theme.fg;
-                font-size: 15px;
-                vertical-alignment: center;
-            }
-
-            HorizontalLayout {
-                spacing: 3px;
-                for key in root.hotkey: VerticalLayout {
-                    alignment: center;
-                    KeyCap {
-                        label: key;
-                    }
-                }
-            }
-        }
-
-        VerticalLayout {
-            spacing: 12px;
-            Text {
-                text: "Type an app name, or try";
-                color: Theme.fg-muted;
-                font-size: 13px;
-                horizontal-alignment: center;
-            }
-
-            HorizontalLayout {
-                alignment: center;
-                spacing: 8px;
-                for example[i] in root.examples: Chip {
-                    text: example;
-                    current: i == root.current;
-                    clicked => {
-                        root.try(example);
-                    }
-                }
-            }
         }
     }
 }
@@ -528,19 +671,52 @@ component WelcomeStage inherits Rectangle {
 // --- Settings controls. Each is `Metrics.control` tall (the Windows 11
 // --- control height), takes Tab focus and works from the keyboard.
 
+/// An indeterminate progress ring, drawn in place of a button's label
+/// while the work it started is under way.
+component Spinner inherits Rectangle {
+    width: 16px;
+    height: Metrics.control;
+    accessible-role: progress-indicator;
+    Path {
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 8 1.5 A 6.5 6.5 0 1 1 1.5 8";
+        stroke: Theme.accent;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        fill: transparent;
+        transform-rotation: mod(animation-tick() / 1ms, 1000) * 0.36deg;
+    }
+}
+
 component PushButton inherits Rectangle {
     in property <string> text;
     /// Off while the thing it starts is still running.
     in property <bool> enabled: true;
+    /// The thing it starts is running: a spinner goes before the label.
+    in property <bool> busy;
+    /// The button can go busy, so it keeps room for the spinner.
+    in property <bool> can-be-busy;
+    /// The narrowest it gets, so buttons in one column line up.
+    in property <length> narrowest: 88px;
+    /// The one thing to do here, such as fixing a hotkey that does not work.
+    in property <bool> primary;
     callback clicked;
     height: Metrics.control;
-    width: max(88px, label.preferred-width + 24px);
+    // Room for the spinner beside the label, so going busy does not
+    // change the button's size.
+    width: max(root.can-be-busy ? max(root.narrowest, 104px) : root.narrowest, label.preferred-width + 24px + (root.can-be-busy ? 22px : 0px));
     border-radius: Metrics.radius;
-    border-width: 1phx;
-    border-color: Theme.line-strong;
-    background: !root.enabled ? transparent : (touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-control-hover : Theme.fill-control));
+    property <bool> contrast-hover: Theme.contrast && root.enabled && touch.has-hover;
+    border-width: root.contrast-hover ? 2px : (root.primary ? 0px : 1phx);
+    border-color: root.contrast-hover ? (root.primary ? Theme.fg : Theme.accent) : Theme.button-edge;
+    background: Theme.contrast && root.enabled && touch.pressed ? Theme.accent : (root.primary ? (touch.has-hover ? Theme.accent.mix(Theme.bg, 0.9) : Theme.accent) : (!root.enabled ? Theme.fill-button : (touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-button-hover : Theme.fill-button))));
     accessible-role: button;
     accessible-label: root.text;
+    accessible-description: root.busy ? "Working" : "";
     accessible-enabled: root.enabled;
     accessible-action-default => {
         root.clicked();
@@ -548,10 +724,18 @@ component PushButton inherits Rectangle {
     focus := FocusScope {
         x: 0;
         width: 0px;
-        enabled: root.enabled;
+        changed has-focus => {
+            if (self.has-focus) {
+                Reveal.y = root.absolute-position.y;
+                Reveal.height = root.height;
+                Reveal.serial += 1;
+            }
+        }
         key-pressed(event) => {
             if (event.text == " " || event.text == Key.Return) {
-                root.clicked();
+                if (root.enabled) {
+                    root.clicked();
+                }
                 return accept;
             }
             reject
@@ -565,17 +749,35 @@ component PushButton inherits Rectangle {
         }
     }
 
+    // The elevation edge: along the bottom in light, the top in dark.
+    if !root.primary: Rectangle {
+        x: Metrics.radius;
+        y: Theme.dark ? 0px : parent.height - 1phx;
+        width: parent.width - 2 * Metrics.radius;
+        height: 1phx;
+        background: Theme.button-accent-edge;
+    }
+
+    if root.busy: Spinner {
+        x: (parent.width - label.preferred-width - self.width - 6px) / 2;
+        y: 0;
+    }
+
     label := Text {
+        x: root.busy ? (parent.width - self.preferred-width + 16px + 6px) / 2 : (parent.width - self.preferred-width) / 2;
+        width: self.preferred-width;
         text: root.text;
         font-size: 13px;
-        color: root.enabled ? Theme.fg : Theme.fg-muted;
+        // Disabled text as Windows draws it: the text colour, faded, or
+        // a Contrast theme's grey text.
+        color: root.primary || (Theme.contrast && root.enabled && touch.pressed) ? Theme.on-accent : (root.enabled ? Theme.button-text : Theme.button-text-disabled);
         vertical-alignment: center;
         horizontal-alignment: center;
     }
 
+    // A busy button keeps the focus, and shows where it is.
     FocusRing {
         shown: focus.has-focus;
-        quiet: !root.enabled;
         around-width: parent.width;
         around-height: parent.height;
     }
@@ -584,11 +786,19 @@ component PushButton inherits Rectangle {
 component IconButton inherits Rectangle {
     in property <string> glyph;
     in property <string> label;
+    /// Drawn in the muted text colour, for a way in that should not compete.
+    in property <bool> quiet;
+    out property <bool> focused: focus.has-focus;
+    public function take-focus() {
+        focus.focus();
+    }
     callback clicked;
     width: Metrics.icon;
     height: Metrics.icon;
     border-radius: Metrics.radius;
-    background: touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-control-hover : transparent);
+    background: Theme.contrast && touch.pressed ? Theme.accent : (touch.pressed ? Theme.fill-pressed : (touch.has-hover ? Theme.fill-control-hover : transparent));
+    border-width: Theme.contrast && touch.has-hover && !touch.pressed ? 1px : 0px;
+    border-color: Theme.fg;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {
@@ -597,6 +807,13 @@ component IconButton inherits Rectangle {
     focus := FocusScope {
         x: 0;
         width: 0px;
+        changed has-focus => {
+            if (self.has-focus) {
+                Reveal.y = root.absolute-position.y;
+                Reveal.height = root.height;
+                Reveal.serial += 1;
+            }
+        }
         key-pressed(event) => {
             if (event.text == " " || event.text == Key.Return) {
                 root.clicked();
@@ -614,7 +831,7 @@ component IconButton inherits Rectangle {
 
     Icon {
         text: root.glyph;
-        color: Theme.fg;
+        color: Theme.contrast && touch.pressed ? Theme.on-accent : (root.quiet && !touch.has-hover ? Theme.fg-muted : Theme.fg);
     }
 
     FocusRing {
@@ -637,13 +854,20 @@ component Toggle inherits Rectangle {
     accessible-action-default => {
         root.flip();
     }
-    function flip() {
+    public function flip() {
         root.checked = !root.checked;
         root.toggled(root.checked);
     }
     focus := FocusScope {
         x: 0;
         width: 0px;
+        changed has-focus => {
+            if (self.has-focus) {
+                Reveal.y = root.absolute-position.y;
+                Reveal.height = root.height;
+                Reveal.serial += 1;
+            }
+        }
         key-pressed(event) => {
             if (event.text == " " || event.text == Key.Return) {
                 root.flip();
@@ -662,8 +886,8 @@ component Toggle inherits Rectangle {
     track := Rectangle {
         height: 20px;
         border-radius: 10px;
-        border-width: root.checked ? 0px : 1px;
-        border-color: Theme.outline;
+        border-width: Theme.contrast && touch.has-hover ? 2px : (root.checked ? 0px : 1px);
+        border-color: Theme.contrast && touch.has-hover ? (root.checked ? Theme.fg : Theme.accent) : Theme.outline;
         background: root.checked ? Theme.accent : (touch.has-hover ? Theme.fill-control-hover : transparent);
         Rectangle {
             x: root.checked ? parent.width - self.width - 4px : 4px;
@@ -689,14 +913,21 @@ component Toggle inherits Rectangle {
 /// Two or three mutually exclusive choices, all visible at once.
 component Segmented inherits Rectangle {
     in property <[string]> options;
+    /// What assistive technology says for each option, where its label is
+    /// an example rather than a name.
+    in property <[string]> spoken;
     in-out property <int> current;
     in property <string> label;
     callback picked(int);
     property <length> gap: 2px;
+    /// The focus came with a click: no ring until a key is pressed.
+    property <bool> by-pointer;
     height: Metrics.control;
     width: 264px;
     border-radius: Metrics.radius;
     background: Theme.fill-control;
+    border-width: Theme.contrast ? 1px : 1phx;
+    border-color: Theme.contrast ? Theme.fg : Theme.line-strong;
     accessible-role: groupbox;
     accessible-label: root.label;
     function pick(index: int) {
@@ -708,7 +939,18 @@ component Segmented inherits Rectangle {
     focus := FocusScope {
         x: 0;
         width: 0px;
+        changed has-focus => {
+            if (self.has-focus) {
+                Reveal.y = root.absolute-position.y;
+                Reveal.height = root.height;
+                Reveal.serial += 1;
+            }
+        }
+        focus-gained(reason) => {
+            root.by-pointer = reason == FocusReason.pointer-click || reason == FocusReason.programmatic;
+        }
         key-pressed(event) => {
+            root.by-pointer = false;
             if (event.text == Key.LeftArrow) {
                 root.pick(root.current - 1);
                 return accept;
@@ -728,11 +970,11 @@ component Segmented inherits Rectangle {
             // Every segment the same width, whatever its label.
             width: (root.width - root.gap * (root.options.length + 1)) / root.options.length;
             border-radius: Metrics.radius - root.gap;
-            background: i == root.current ? Theme.fill-raised : (segment.has-hover ? Theme.fill-hover : transparent);
-            border-width: i == root.current && !Theme.dark ? 1phx : 0px;
-            border-color: Theme.line-strong;
+            background: i == root.current ? (Theme.contrast ? Theme.accent : Theme.fill-raised) : (segment.has-hover ? Theme.fill-hover : transparent);
+            border-width: i == root.current ? 1phx : (Theme.contrast && segment.has-hover ? 1px : 0px);
+            border-color: i == root.current ? Theme.segment-edge : Theme.fg;
             accessible-role: radio-button;
-            accessible-label: option;
+            accessible-label: root.spoken.length > i ? root.spoken[i] : option;
             accessible-checkable: true;
             accessible-checked: i == root.current;
             accessible-action-default => {
@@ -740,6 +982,7 @@ component Segmented inherits Rectangle {
             }
             segment := TouchArea {
                 clicked => {
+                    focus.focus();
                     root.pick(i);
                 }
             }
@@ -749,19 +992,21 @@ component Segmented inherits Rectangle {
                 font-size: 13px;
                 // Weight as well as colour, so the choice does not rest on contrast alone.
                 font-weight: i == root.current ? 600 : 400;
-                color: i == root.current ? Theme.fg : Theme.fg-muted;
+                color: i == root.current ? (Theme.contrast ? Theme.on-accent : Theme.fg) : Theme.fg-muted;
                 vertical-alignment: center;
                 horizontal-alignment: center;
             }
+
+            FocusRing {
+                shown: focus.has-focus && !root.by-pointer && i == root.current;
+                radius: Metrics.radius - root.gap;
+                around-width: parent.width;
+                around-height: parent.height;
+            }
         }
     }
-
-    FocusRing {
-        shown: focus.has-focus;
-        around-width: parent.width;
-        around-height: parent.height;
-    }
 }
+
 
 /// A short code such as a currency. A well to type into: darker than the
 /// card it sits on where a button is lighter, with an edge that can be seen.
@@ -769,38 +1014,195 @@ component CodeField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <bool> invalid;
     in property <string> label;
+    /// What is said about the entry, for assistive technology.
+    in property <string> description;
+    /// The picker under the field is open, with this many options.
+    in property <bool> picking;
+    /// An edit is under way: reopening keeps the caret where it is.
+    in property <bool> editing;
+    in property <int> option-count;
+    in-out property <int> pick;
+    /// Raised from outside to focus the field and open its list.
+    in property <int> open-request;
+    changed open-request => {
+        if (!root.picking) {
+            root.toggle-list();
+        }
+    }
     callback edited(string);
+    callback choose();
+    callback left();
+    /// Opens the picker on the saved code, from the chevron or the keys.
+    callback open();
+    /// The highlight moved with the arrow keys.
+    callback highlighted();
+    /// Closes the list, keeping what is typed.
+    callback dismiss();
+    /// Enter with the list closed: take the typed code if it is one.
+    callback submit();
     height: Metrics.control;
-    width: 80px;
+    // Sized to what goes in it: a three-letter code and the chevron at
+    // rest, a few words while it is searched by name.
+    // At rest as wide as the buttons in its column; while searched, as wide
+    // as the segmented controls and the list that opens from it.
+    width: input.has-focus ? 264px : 104px;
     border-radius: Metrics.radius;
-    background: Theme.fill-field;
-    border-width: root.invalid ? 2px : 1phx;
-    border-color: root.invalid ? Theme.danger : Theme.outline;
-    input := TextInput {
-        x: 12px;
-        width: parent.width - 24px;
-        height: parent.height;
-        single-line: true;
-        font-size: 13px;
-        color: Theme.fg;
-        selection-background-color: Theme.accent-soft;
-        selection-foreground-color: Theme.fg;
-        vertical-alignment: center;
-        accessible-role: text-input;
-        accessible-label: root.label;
-        edited => {
-            root.edited(self.text);
+    background: input.has-focus ? Theme.fill-field-focus : Theme.fill-field;
+    border-width: root.invalid && Theme.contrast ? 2px : 1phx;
+    border-color: root.invalid && (Theme.contrast || !input.has-focus) ? Theme.danger : Theme.line-strong;
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
         }
     }
 
-    // Focus the Windows way: a heavier accent edge along the bottom.
-    if input.has-focus && !root.invalid: Rectangle {
+    // While the picker is open, the arrow keys move through it and Enter
+    // takes the highlighted code; Escape is handled by the window.
+    picker-keys := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        width: parent.width;
+        height: parent.height;
+        capture-key-pressed(event) => {
+            // Down or Alt+Down opens the list, as on an editable combo box.
+            if (!root.picking && event.text == Key.DownArrow) {
+                PickerAnchor.right = root.absolute-position.x + root.width;
+                PickerAnchor.top = root.absolute-position.y;
+                PickerAnchor.field-height = root.height;
+                root.open();
+                if (!root.editing) {
+                    input.select-all();
+                }
+                return accept;
+            }
+            if (!root.picking && root.editing && event.text == Key.Return) {
+                root.submit();
+                return accept;
+            }
+            if (!root.picking || root.option-count == 0) {
+                return reject;
+            }
+            if (event.text == Key.DownArrow) {
+                if (root.pick < root.option-count - 1) {
+                    root.pick += 1;
+                    root.highlighted();
+                }
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                if (root.pick > 0) {
+                    root.pick -= 1;
+                    root.highlighted();
+                }
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                root.choose();
+                return accept;
+            }
+            reject
+        }
+
+        input := TextInput {
+            changed has-focus => {
+                if (self.has-focus) {
+                    Reveal.y = root.absolute-position.y;
+                    Reveal.height = root.height;
+                    Reveal.serial += 1;
+                } else {
+                    root.left();
+                }
+            }
+            x: 14px;
+            width: parent.width - 14px - (root.invalid && Theme.contrast ? 50px : 28px);
+            height: parent.height;
+            single-line: true;
+            font-size: 14px;
+            color: Theme.fg;
+            selection-background-color: Theme.accent-soft;
+            selection-foreground-color: Theme.selection-fg;
+            vertical-alignment: center;
+            accessible-role: text-input;
+            accessible-label: root.label;
+            accessible-description: root.description;
+            accessible-expandable: true;
+            accessible-expanded: root.picking;
+            edited => {
+                PickerAnchor.right = root.absolute-position.x + root.width;
+                PickerAnchor.top = root.absolute-position.y;
+                PickerAnchor.field-height = root.height;
+                root.edited(self.text);
+            }
+        }
+    }
+
+    // At rest: a 3:1 stroke along the bottom, so the box can be found.
+    if !input.has-focus && !root.invalid: Rectangle {
+        x: Metrics.radius / 2;
+        y: parent.height - self.height;
+        width: parent.width - Metrics.radius;
+        height: ceil(1px / 1phx) * 1phx;
+        background: Theme.outline;
+    }
+
+    // The chevron says there is a list; clicking it opens the list on the
+    // saved code, with the field focused for typing.
+    function toggle-list() {
+        if (root.picking) {
+            root.dismiss();
+        } else {
+            input.focus();
+            PickerAnchor.right = root.absolute-position.x + root.width;
+            PickerAnchor.top = root.absolute-position.y;
+            PickerAnchor.field-height = root.height;
+            root.open();
+            if (!root.editing) {
+                input.select-all();
+            }
+        }
+    }
+    chevron := TouchArea {
+        x: parent.width - 28px;
+        width: 28px;
+        height: parent.height;
+        accessible-role: button;
+        accessible-label: root.picking ? "Hide currencies" : "Show currencies";
+        accessible-action-default => {
+            root.toggle-list();
+        }
+        clicked => {
+            root.toggle-list();
+        }
+    }
+
+    if root.invalid && Theme.contrast: Icon {
+        x: parent.width - 46px;
+        width: 16px;
+        height: parent.height;
+        text: "\u{E783}";
+        font-size: 13px;
+        color: Theme.fg;
+    }
+
+    Icon {
+        x: parent.width - 24px;
+        width: 16px;
+        height: parent.height;
+        text: root.picking ? "\u{E70E}" : "\u{E70D}";
+        font-size: 10px;
+        color: chevron.has-hover ? Theme.fg : Theme.fg-muted;
+    }
+
+    // Focus the Windows way: a heavier edge along the bottom, in the
+    // accent colour, or the error colour while the entry is not valid.
+    if input.has-focus: Rectangle {
         x: Metrics.radius / 2;
         y: parent.height - self.height;
         width: parent.width - Metrics.radius;
         height: 2px;
         border-radius: 1px;
-        background: Theme.accent;
+        background: root.invalid && !Theme.contrast ? Theme.danger : Theme.accent;
     }
 }
 
@@ -810,12 +1212,29 @@ component SettingRow inherits Rectangle {
     in property <string> label;
     /// The caption: what the setting does, or how things stand.
     in property <string> status;
+    /// A muted ending for the caption, such as what is still in effect.
+    in property <string> note;
     in property <Tone> tone;
     // The card draws a hairline edge and holds its rows a hairline inside
     // it. Rows give those two back, so their text stays on the text column.
     property <length> pad: Metrics.gutter - Metrics.inset - 2phx;
-    height: root.status == "" ? Metrics.setting-row-short : Metrics.setting-row;
-    VerticalLayout {
+    // A caption that does not fit on one line wraps, and the row grows to
+    // hold it, rather than cutting off how it ends.
+    property <length> caption-room: self.width - 2 * root.pad - controls.preferred-width - 16px - (root.tone == Tone.warn || root.tone == Tone.bad ? 20px : 0px);
+    property <bool> wraps: root.status != "" && status-measure.preferred-width + (root.note == "" ? 0px : note-measure.preferred-width) > root.caption-room;
+    // Measured, never shown: how wide the caption is on one line.
+    status-measure := Text {
+        visible: false;
+        text: root.status;
+        font-size: 13px;
+    }
+    note-measure := Text {
+        visible: false;
+        text: root.note;
+        font-size: 13px;
+    }
+    height: root.status == "" ? Metrics.setting-row-short : max(Metrics.setting-row, text-block.preferred-height + 12px);
+    text-block := VerticalLayout {
         x: root.pad;
         width: parent.width - 2 * root.pad - controls.preferred-width - 16px;
         alignment: center;
@@ -827,11 +1246,71 @@ component SettingRow inherits Rectangle {
             overflow: elide;
         }
 
-        if root.status != "": Text {
-            text: root.status;
-            color: root.tone == Tone.bad ? Theme.danger : (root.tone == Tone.warn ? Theme.warn : Theme.fg-muted);
-            font-size: 13px;
-            overflow: elide;
+        if root.status != "" && !root.wraps: HorizontalLayout {
+            // A glyph keeps a 20px slot, so the words after it start in
+            // the same place whether or not a note follows them.
+            spacing: 0px;
+            // An error, like a warning, opens its caption with a glyph, so it
+            // never rests on colour alone.
+            if root.tone == Tone.bad: Icon {
+                width: 20px;
+                horizontal-alignment: left;
+                horizontal-stretch: 0;
+                text: "\u{E783}";
+                font-size: 13px;
+                color: Theme.danger;
+            }
+            if root.tone == Tone.warn: Icon {
+                width: 20px;
+                horizontal-alignment: left;
+                horizontal-stretch: 0;
+                text: "\u{E7BA}";
+                font-size: 13px;
+                color: Theme.warn;
+            }
+            Text {
+                horizontal-stretch: root.note == "" ? 1 : 0;
+                text: root.status;
+                color: root.tone == Tone.bad ? Theme.danger : (root.tone == Tone.warn ? Theme.warn : Theme.fg-muted);
+                font-size: 13px;
+                overflow: elide;
+            }
+            if root.note != "": Text {
+                horizontal-stretch: 1;
+                text: root.note;
+                color: Theme.fg-muted;
+                font-size: 13px;
+                overflow: elide;
+            }
+        }
+
+        if root.wraps: HorizontalLayout {
+            spacing: 0px;
+            if root.tone == Tone.bad: Icon {
+                width: 20px;
+                horizontal-alignment: left;
+                vertical-alignment: top;
+                horizontal-stretch: 0;
+                text: "\u{E783}";
+                font-size: 13px;
+                color: Theme.danger;
+            }
+            if root.tone == Tone.warn: Icon {
+                width: 20px;
+                horizontal-alignment: left;
+                vertical-alignment: top;
+                horizontal-stretch: 0;
+                text: "\u{E7BA}";
+                font-size: 13px;
+                color: Theme.warn;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.status + root.note;
+                color: root.tone == Tone.bad ? Theme.danger : (root.tone == Tone.warn ? Theme.warn : Theme.fg-muted);
+                font-size: 13px;
+                wrap: word-wrap;
+            }
         }
     }
 
@@ -855,7 +1334,7 @@ component SettingGroup inherits VerticalLayout {
         height: Metrics.header;
         SectionLabel {
             x: Metrics.gutter - Metrics.inset;
-            y: 4px;
+            y: 1px;
             height: parent.height - 4px;
             text: root.title;
         }
@@ -885,18 +1364,20 @@ export component AppWindow inherits Window {
 
     // Search view
     in-out property <string> query;
-    /// The rows on screen. The last may be cut off by the footer when there are more below.
+    /// The rows on screen: whole rows, or one more cut off when there are more below.
     in property <[Row]> rows;
     /// Index into `rows`, or -1 when nothing can be activated.
     in property <int> selected: -1;
     /// How much of the whole list is on screen (0 to 1), and how far down it is (0 to 1).
     in property <float> scroll-share: 1;
     in property <float> scroll-position;
+    /// Something to report, shown in the footer. Empty: no footer.
     in property <string> status;
     in property <Tone> status-tone;
-    /// What Enter does to the selection ("Open app", "Copy answer"), or empty.
-    in property <string> action-hint;
-    in property <string> placeholder: "Search apps or type a calculation";
+    /// Outcomes said aloud by assistive technology: a copy, a search that
+    /// found nothing, an entry that was not accepted.
+    in property <string> announcement;
+    in property <string> placeholder: "Search apps, calculate, or convert";
 
     // Settings view
     in property <bool> settings-open;
@@ -905,44 +1386,88 @@ export component AppWindow inherits Window {
     /// Modifier keys held down while recording, shown as they are pressed.
     in property <[string]> recording-keys;
     in property <string> hotkey-status;
+    /// Nothing typed (spaces count as nothing).
+    in property <bool> at-home: true;
+    /// The hotkey is registered and works.
+    in property <bool> hotkey-active: true;
+    /// The system lets the app register global hotkeys at all.
+    in property <bool> hotkeys-available: true;
     in property <Tone> hotkey-tone;
     in-out property <bool> launch-at-login;
     in-out property <int> theme-index;
     in-out property <string> currency;
     in property <string> currency-status;
+    in property <string> currency-note;
     in property <bool> currency-invalid;
+    /// Codes that start with what is typed, offered under the field.
+    in property <[CurrencyOption]> currency-options;
+    in property <bool> currency-picking;
+    in-out property <int> currency-pick;
+    /// The field holds an edit not yet taken or put back.
+    in property <bool> currency-editing;
+    in-out property <int> currency-first;
+    /// A chosen currency can be saved now: rates have been downloaded.
+    in property <bool> currency-can-save;
+    /// The currency in effect, named in what Escape keeps.
+    in property <string> currency-saved;
+    /// The saved currency has no downloaded rate: a warning at rest.
+    in property <bool> currency-warn;
+    /// Raised to open the currency list from elsewhere, such as the search
+    /// note for a default without rates.
+    in-out property <int> currency-open-request;
+    /// The downloaded rates lack the saved currency, so Escape keeps a code
+    /// that cannot convert, and says so.
+    in property <bool> currency-saved-missing;
+    // Rows that fit under the field, 8px clear of the settings footer, and
+    // over it; over it, at most four, so the list covers whole rows of the
+    // form and stays clear of the row above.
+    // The height of a Windows 11 list item; four of them, with the
+    // list's padding, cover two settings rows exactly.
+    property <length> option-height: 32px;
+    property <length> currency-floor: root.height - 1phx - Metrics.settings-footer - 8px;
+    property <int> currency-fit-below: floor((root.currency-floor - PickerAnchor.top - PickerAnchor.field-height - 4px - 12px) / root.option-height);
+    property <int> currency-fit-above: min(4, floor((PickerAnchor.top - 4px - 8px - 12px) / root.option-height));
+    property <int> currency-wanted: min(root.currency-options.length, 5);
+    property <bool> currency-above: root.currency-fit-below < root.currency-wanted && root.currency-fit-above > root.currency-fit-below;
+    out property <int> currency-shown: max(1, min(root.currency-wanted, root.currency-above ? root.currency-fit-above : root.currency-fit-below));
+    changed currency-pick => {
+        if (root.currency-pick < root.currency-first) {
+            root.currency-first = root.currency-pick;
+        }
+        if (root.currency-pick > root.currency-first + root.currency-shown - 1) {
+            root.currency-first = root.currency-pick - root.currency-shown + 1;
+        }
+    }
     in-out property <int> number-format-index;
     in property <string> rates-info;
+    in property <bool> rates-failed;
+    in property <bool> apps-failed;
+    /// Settings could not be written to disk; changes last until quitting.
+    in property <bool> save-failed;
+    /// Something settings could not do, said in the footer.
+    in property <string> settings-note;
     in property <bool> updating-rates;
     in property <string> apps-info;
+    in property <string> apps-note;
     in property <bool> scanning-apps;
     in property <string> version;
 
-    /// The height of the window, always.
+    /// The height of the results, labels and insets included; 0 with nothing typed.
     in property <length> search-body-height;
     property <bool> has-body: root.settings-open || root.search-body-height > 0px;
     property <bool> has-footer: root.settings-open || root.status != "";
     out property <length> wanted-height: Metrics.bar
-        + (root.has-body ? 1phx + (root.settings-open ? Metrics.body : root.search-body-height) : 0px)
-        + (root.has-footer ? 1phx + Metrics.footer : 0px);
+        + (root.has-body ? 1phx + (root.settings-open ? Metrics.body + (Theme.contrast ? 8px : 0px) : root.search-body-height) : 0px)
+        + (root.has-footer ? 1phx + (root.settings-open ? Metrics.settings-footer : Metrics.footer) : 0px);
 
     // A message with the list to itself is staged in the middle of it.
     property <bool> lone-note: root.rows.length == 1 && root.rows[0].kind == RowKind.note;
-    property <bool> welcome: root.rows.length == 1 && root.rows[0].kind == RowKind.welcome;
-    // The first-run examples, and the one the arrow keys have chosen (-1: none).
-    property <[string]> examples: ["15% of 80", "5 ft to cm", "120 usd to eur"];
-    property <int> example: -1;
-    function try-example(text: string) {
-        root.example = -1;
-        root.query = text;
-        root.query-edited(text);
-        root.focus-search();
-    }
 
     callback query-edited(string);
     callback nav(string);
     callback activate(int);
     callback scrolled(length);
+    callback scroll-to(float);
     callback start-recording();
     callback stop-recording();
     callback hotkey-pressed(string, bool, bool, bool, bool);
@@ -950,6 +1475,13 @@ export component AppWindow inherits Window {
     callback launch-at-login-toggled(bool);
     callback theme-picked(int);
     callback currency-edited(string);
+    callback currency-chosen(string);
+    callback currency-cancelled();
+    callback currency-left();
+    callback currency-opened();
+    callback currency-highlighted(int);
+    callback currency-dismissed();
+    callback currency-submitted();
     callback number-format-picked(int);
     callback refresh-apps();
     callback refresh-rates();
@@ -973,11 +1505,19 @@ export component AppWindow inherits Window {
 
     keys := FocusScope {
         capture-key-pressed(event) => {
+            if (root.recording && event.text == Key.Return && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta) {
+                root.stop-recording();
+                return accept;
+            }
             if (root.recording) {
                 root.hotkey-pressed(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
                 return accept;
             }
             if (event.text == Key.Escape) {
+                if (root.settings-open && (root.currency-picking || root.currency-editing)) {
+                    root.currency-cancelled();
+                    return accept;
+                }
                 root.nav("escape");
                 return accept;
             }
@@ -988,20 +1528,18 @@ export component AppWindow inherits Window {
             if (root.settings-open) {
                 return reject;
             }
-            // First run: there is no list yet, so the arrows walk the examples.
-            if (root.welcome) {
-                if (event.text == Key.DownArrow) {
-                    root.example = min(root.example + 1, root.examples.length - 1);
+            if (home-gear.focused) {
+                if (event.text == Key.Return || event.text == " ") {
+                    root.nav("settings");
                     return accept;
                 }
-                if (event.text == Key.UpArrow) {
-                    root.example = max(root.example - 1, -1);
+                if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    root.focus-search();
                     return accept;
                 }
-                if (event.text == Key.Return && root.example >= 0) {
-                    root.try-example(root.examples[root.example]);
-                    return accept;
-                }
+                // Anything else is typing: back to the field with it.
+                root.focus-search();
+                return reject;
             }
             if (event.text == Key.UpArrow) {
                 root.nav("up");
@@ -1023,8 +1561,12 @@ export component AppWindow inherits Window {
                 root.nav("enter");
                 return accept;
             }
-            // The search field is the only thing to type into here; keep focus in it.
+            // On the empty bar, Tab moves between the field and the settings
+            // button; otherwise the field is the only stop.
             if (event.text == Key.Tab || event.text == Key.Backtab) {
+                if (root.at-home) {
+                    home-gear.take-focus();
+                }
                 return accept;
             }
             reject
@@ -1062,7 +1604,7 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             text: root.placeholder;
                             visible: root.query == "";
-                            color: Theme.fg-muted;
+                            color: Theme.placeholder;
                             font-family: Theme.display-font;
                             font-size: 18px;
                             vertical-alignment: center;
@@ -1079,7 +1621,7 @@ export component AppWindow inherits Window {
                             font-size: 18px;
                             color: Theme.fg;
                             selection-background-color: Theme.accent-soft;
-                            selection-foreground-color: Theme.fg;
+                            selection-foreground-color: Theme.selection-fg;
                             vertical-alignment: center;
                             accessible-role: text-input;
                             accessible-label: "Search";
@@ -1091,9 +1633,23 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                home-gear := IconButton {
+                    visible: !root.settings-open && root.at-home;
+                    x: parent.width - Metrics.gutter - self.width;
+                    y: (Metrics.bar - self.height) / 2;
+                    glyph: "\u{E713}";
+                    label: "Settings (Ctrl+,)";
+                    quiet: true;
+                    clicked => {
+                        root.nav("settings");
+                    }
+                }
+
                 if root.settings-open: Rectangle {
                     IconButton {
-                        x: Metrics.gutter;
+                        // Its glyph, not its hover square, lines up with the
+                        // section labels and settings below it.
+                        x: Metrics.gutter - (Metrics.icon - 16px) / 2;
                         glyph: "\u{E72B}";
                         label: "Back to search";
                         clicked => {
@@ -1122,8 +1678,8 @@ export component AppWindow inherits Window {
 
                 // Results
                 if !root.settings-open: Rectangle {
-                    // A last row that does not quite fit is cut off by the
-                    // footer: there is more below, and no gap pretends otherwise.
+                    // A last row that does not quite fit is cut off at the
+                    // bottom: there is more below, and no gap pretends otherwise.
                     clip: true;
                     accessible-role: list;
                     TouchArea {
@@ -1135,19 +1691,14 @@ export component AppWindow inherits Window {
 
                     if root.lone-note: NoteStage {
                         data: root.rows[0];
-                    }
-                    if root.welcome: WelcomeStage {
-                        hotkey: root.hotkey-keys;
-                        examples: root.examples;
-                        current: root.example;
-                        try(example) => {
-                            root.try-example(example);
+                        acted => {
+                            root.nav("note-action");
                         }
                     }
-                    if !root.lone-note && !root.welcome: VerticalLayout {
+                    if !root.lone-note: VerticalLayout {
                         padding-top: Metrics.inset;
                         padding-left: Metrics.inset;
-                        padding-right: Metrics.inset;
+                        padding-right: root.scroll-share < 1 ? Metrics.inset + 4px : Metrics.inset;
                         alignment: start;
                         for row[i] in root.rows: ResultRow {
                             data: row;
@@ -1157,13 +1708,48 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    if root.scroll-share < 1: Thumb {
-                        x: parent.width - Metrics.inset / 2 - self.width / 2;
-                        // Beside the rows, not beside the label above them.
-                        top: Metrics.inset + (root.rows[0].header != "" ? Metrics.header : 0px);
-                        bottom: parent.height - Metrics.inset;
-                        share: root.scroll-share;
-                        position: root.scroll-position;
+                    if root.scroll-share < 1: Rectangle {
+                        x: parent.width - Metrics.inset;
+                        width: Metrics.inset;
+                        // Where in the thumb the pointer took hold.
+                        property <length> grab;
+                        property <length> travel: self.height - 2 * Metrics.inset - thumb.height;
+                        drag := TouchArea {
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.down) {
+                                    if (self.mouse-y >= thumb.y && self.mouse-y <= thumb.y + thumb.height) {
+                                        parent.grab = self.mouse-y - thumb.y;
+                                    } else {
+                                        parent.grab = thumb.height / 2;
+                                        root.scroll-to((self.mouse-y - parent.grab - Metrics.inset) / parent.travel);
+                                    }
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    root.scroll-to((self.mouse-y - parent.grab - Metrics.inset) / parent.travel);
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            // 2px in from the window's edge, so the track
+                            // never reads as a second frame line.
+                            x: (parent.width - self.width) / 2 - 2px;
+                            y: Metrics.inset;
+                            width: 1px;
+                            height: parent.height - 2 * Metrics.inset;
+                            background: Theme.scroll-track;
+                        }
+
+                        thumb := Thumb {
+                            thickness: drag.has-hover || drag.pressed ? 4px : 3px;
+                            x: (parent.width - self.width) / 2 - 2px;
+                            top: Metrics.inset;
+                            bottom: parent.height - Metrics.inset;
+                            share: root.scroll-share;
+                            position: root.scroll-position;
+                        }
                     }
                 }
 
@@ -1171,7 +1757,20 @@ export component AppWindow inherits Window {
                 if root.settings-open: Rectangle {
                     background: Theme.page;
                 }
-                if root.settings-open: VerticalLayout {
+                if root.settings-open: Rectangle {
+                settings-scroll := Flickable {
+                    content-height: form.preferred-height;
+                    // Keep the focused control in view, 8px clear of the edges.
+                    property <int> reveal: Reveal.serial;
+                    changed reveal => {
+                        if (Reveal.y - self.absolute-position.y < 8px) {
+                            self.content-y = min(0px, self.content-y + 8px - (Reveal.y - self.absolute-position.y));
+                        } else if (Reveal.y - self.absolute-position.y + Reveal.height > self.height - 8px) {
+                            self.content-y = max(self.height - self.content-height, self.content-y - (Reveal.y - self.absolute-position.y + Reveal.height - self.height + 8px));
+                        }
+                    }
+                    form := VerticalLayout {
+                    width: settings-scroll.width;
                     alignment: start;
                     padding-top: Metrics.inset;
                     spacing: Metrics.inset;
@@ -1188,27 +1787,31 @@ export component AppWindow inherits Window {
                                     alignment: center;
                                     KeyCap {
                                         label: key;
+                                        size: 24px;
+                                        flat: true;
+                                        dim: !root.recording && !root.hotkey-active;
+                                        pending: root.recording;
                                     }
                                 }
-                                if root.recording: VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        height: 20px;
-                                        width: listening.preferred-width + 16px;
-                                        border-radius: Metrics.radius;
-                                        background: Theme.accent-soft;
-                                        listening := Text {
-                                            text: "Recording\u{2026}";
-                                            font-size: 11px;
-                                            font-weight: 600;
-                                            color: Theme.accent;
-                                        }
+                                // Status, not a key: plain accent text, set
+                                // apart from the keys held so far.
+                                if root.recording: HorizontalLayout {
+                                    padding-left: 8px;
+                                    listening := Text {
+                                        text: "Recording\u{2026}";
+                                        font-size: 13px;
+                                        color: Theme.accent;
+                                        vertical-alignment: center;
                                     }
                                 }
                             }
 
                             PushButton {
+                                // As wide as Rescan and Update in the same column.
+                                narrowest: 104px;
                                 text: root.recording ? "Cancel" : "Change";
+                                primary: !root.recording && !root.hotkey-active && root.hotkeys-available;
+                                enabled: root.hotkeys-available;
                                 clicked => {
                                     if (root.recording) {
                                         root.stop-recording();
@@ -1222,9 +1825,22 @@ export component AppWindow inherits Window {
                         Divider { }
 
                         SettingRow {
-                            label: "Open at login";
-                            Toggle {
-                                label: "Open at login";
+                            label: "Start in the background at sign-in";
+                            Text {
+                                text: root.launch-at-login ? "On" : "Off";
+                                color: Theme.fg-muted;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                                TouchArea {
+                                    clicked => {
+                                        login-switch.flip();
+                                    }
+                                }
+                            }
+
+                            login-switch := Toggle {
+                                label: "Start in the background at sign-in";
                                 checked <=> root.launch-at-login;
                                 toggled(on) => {
                                     root.launch-at-login-toggled(on);
@@ -1236,6 +1852,7 @@ export component AppWindow inherits Window {
 
                         SettingRow {
                             label: "Theme";
+                            status: Theme.contrast ? "Used when contrast is off" : "";
                             Segmented {
                                 label: "Theme";
                                 options: ["System", "Light", "Dark"];
@@ -1251,8 +1868,12 @@ export component AppWindow inherits Window {
                         SettingRow {
                             label: "Apps";
                             status: root.apps-info;
+                            note: root.apps-note;
+                            tone: root.apps-failed ? Tone.warn : Tone.neutral;
                             PushButton {
-                                text: root.scanning-apps ? "Scanning\u{2026}" : "Rescan";
+                                text: "Rescan";
+                                busy: root.scanning-apps;
+                                can-be-busy: true;
                                 enabled: !root.scanning-apps;
                                 clicked => {
                                     root.refresh-apps();
@@ -1265,14 +1886,41 @@ export component AppWindow inherits Window {
                         title: "Calculator";
                         SettingRow {
                             label: "Default currency";
-                            status: root.currency-status;
-                            tone: root.currency-invalid ? Tone.bad : Tone.neutral;
+                            status: root.currency-picking && root.currency-options.length > 0 && root.currency-can-save ? (root.currency-options[root.currency-pick].code == root.currency-saved ? "Enter keeps " : "Enter saves ") + root.currency-options[root.currency-pick].code : root.currency-status;
+                            note: root.currency-picking && root.currency-options.length > 0 && root.currency-can-save && root.currency-options[root.currency-pick].code != root.currency-saved ? " \u{00B7} Esc keeps " + root.currency-saved + (root.currency-saved-missing ? ", which has no rates" : "") : root.currency-note;
+                            tone: root.currency-invalid && !(root.currency-picking && root.currency-options.length > 0) ? Tone.bad : (root.currency-warn && !root.currency-picking && !root.currency-editing ? Tone.warn : Tone.neutral);
                             CodeField {
                                 label: "Default currency";
+                                // While the list is open, the field describes the
+                                // highlighted option, so a screen reader follows it.
+                                description: root.currency-picking && root.currency-options.length > 0 ? root.currency-options[root.currency-pick].code + ", " + root.currency-options[root.currency-pick].name + ", " + (root.currency-pick + 1) + " of " + root.currency-options.length + (root.currency-can-save ? (root.currency-options[root.currency-pick].code == root.currency-saved ? ". Enter keeps it" : ". Enter saves it") : ". " + root.currency-status) + ". Esc keeps " + root.currency-saved + (root.currency-saved-missing ? ", which has no rates" : "") : root.currency-status + root.currency-note;
                                 text <=> root.currency;
-                                invalid: root.currency-invalid;
+                                invalid: root.currency-invalid && !(root.currency-picking && root.currency-options.length > 0);
+                                open-request: root.currency-open-request;
+                                picking: root.currency-picking;
+                                editing: root.currency-editing;
+                                option-count: root.currency-options.length;
+                                pick <=> root.currency-pick;
                                 edited(text) => {
                                     root.currency-edited(text);
+                                }
+                                choose => {
+                                    root.currency-chosen(root.currency-options[root.currency-pick].code);
+                                }
+                                left => {
+                                    root.currency-left();
+                                }
+                                open => {
+                                    root.currency-opened();
+                                }
+                                highlighted => {
+                                    root.currency-highlighted(root.currency-pick);
+                                }
+                                dismiss => {
+                                    root.currency-dismissed();
+                                }
+                                submit => {
+                                    root.currency-submitted();
                                 }
                             }
                         }
@@ -1284,6 +1932,7 @@ export component AppWindow inherits Window {
                             Segmented {
                                 label: "Number format";
                                 options: ["System", "1,234.56", "1.234,56"];
+                                spoken: ["System", "Comma grouping, period decimal", "Period grouping, comma decimal"];
                                 current <=> root.number-format-index;
                                 picked(index) => {
                                     root.number-format-picked(index);
@@ -1296,8 +1945,11 @@ export component AppWindow inherits Window {
                         SettingRow {
                             label: "Exchange rates";
                             status: root.rates-info;
+                            tone: root.rates-failed ? Tone.warn : Tone.neutral;
                             PushButton {
-                                text: root.updating-rates ? "Updating\u{2026}" : "Update";
+                                text: "Update";
+                                busy: root.updating-rates;
+                                can-be-busy: true;
                                 enabled: !root.updating-rates;
                                 clicked => {
                                     root.refresh-rates();
@@ -1305,96 +1957,282 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                    }
+                }
+                if settings-scroll.content-height > settings-scroll.height + 0.5px: Thumb {
+                    x: parent.width - Metrics.inset / 2 - self.width / 2;
+                    top: Metrics.inset;
+                    bottom: parent.height - Metrics.inset;
+                    share: settings-scroll.height / settings-scroll.content-height;
+                    position: -settings-scroll.content-y / (settings-scroll.content-height - settings-scroll.height);
+                }
                 }
             }
 
             if root.has-footer: Divider { }
 
-            // Show feedback when needed, and the settings footer.
+            // Search: what there is to report. Settings: the version, and Quit,
+            // which Tab reaches last because leaving is not what settings are for.
             if root.has-footer: Rectangle {
-                height: Metrics.footer;
+                height: root.settings-open ? Metrics.settings-footer : Metrics.footer;
                 HorizontalLayout {
                     padding-left: Metrics.gutter;
-                    // Hints carry their own padding for the hover fill; less
-                    // here puts the last key cap exactly on the right gutter.
-                    padding-right: Metrics.gutter - 8px;
-                    padding-top: 6px;
-                    padding-bottom: 6px;
+                    // A hint carries its own padding for the hover fill; less
+                    // here puts its last key cap exactly on the right gutter.
+                    padding-right: root.settings-open ? Metrics.gutter : Metrics.gutter - 8px;
+                    padding-top: root.settings-open ? 12px : 4px;
+                    padding-bottom: root.settings-open ? 13px : 4px;
+                    spacing: Metrics.text-x - Metrics.gutter - Metrics.icon;
+                    // On the icon column, so its text starts on the text column.
+                    if !root.settings-open && root.status-tone != Tone.neutral: Icon {
+                        width: Metrics.icon;
+                        text: root.status-tone == Tone.good ? "\u{E73E}" : "\u{E7BA}";
+                        font-size: 16px;
+                        color: root.status-tone == Tone.good ? Theme.accent : Theme.warn;
+                    }
                     HorizontalLayout {
                         horizontal-stretch: 1;
-                        spacing: 8px;
-                        if !root.settings-open && root.status != "" && root.status-tone != Tone.neutral: Icon {
-                            text: root.status-tone == Tone.warn ? "\u{E7BA}" : "\u{E73E}";
-                            font-size: 13px;
-                            color: root.status-tone == Tone.warn ? Theme.warn : Theme.accent;
-                        }
                         Text {
-                            horizontal-stretch: 1;
-                            text: root.settings-open ? "Asyar Light " + root.version + " \u{00B7} Changes save automatically" : root.status;
-                            color: Theme.fg-muted;
+                            horizontal-stretch: 0;
+                            text: !root.settings-open ? root.status : (root.settings-note != "" ? root.settings-note : (root.save-failed ? "Couldn\u{2019}t save settings" : (root.currency-editing || root.currency-invalid || root.recording || (root.currency-picking && root.currency-options.length > 0 && root.currency-options[root.currency-pick].code != root.currency-saved) ? "Asyar Light " + root.version : "Asyar Light " + root.version + " \u{00B7} Changes save automatically")));
+                            color: !root.settings-open ? Theme.fg : (root.settings-note != "" || root.save-failed ? Theme.warn : Theme.fg-muted);
                             font-size: 13px;
                             vertical-alignment: center;
                             overflow: elide;
                         }
+                        if root.settings-open && root.save-failed && root.settings-note == "": Text {
+                            horizontal-stretch: 0;
+                            text: " \u{00B7} changes last until you quit";
+                            color: Theme.fg-muted;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
                     }
 
-                    // Settings is offered where there is nothing else to say;
-                    // while typing, the footer names only what Enter will do.
-                    if !root.settings-open && root.query == "": Hint {
-                        label: "Open settings";
-                        keys: ["Ctrl", ","];
-                        clicked => {
-                            root.nav("settings");
-                        }
-                    }
-                    if !root.settings-open && root.action-hint != "": Hint {
-                        label: root.action-hint;
+                    // Nothing typed: the report is about the app, and the way
+                    // to deal with it is in settings.
+                    if !root.settings-open && root.at-home && root.hotkeys-available && !home-gear.focused: Hint {
+                        label: "Change hotkey";
                         keys: ["Enter"];
-                        strong: true;
+                        accent: true;
                         clicked => {
-                            root.nav("enter");
+                            root.nav("change-hotkey");
                         }
                     }
-                    if !root.settings-open && root.welcome && root.example >= 0: Hint {
-                        label: "Try it";
-                        keys: ["Enter"];
-                        strong: true;
+                    if root.settings-open: PushButton {
+                        text: "Quit Asyar Light";
                         clicked => {
-                            root.try-example(root.examples[root.example]);
-                        }
-                    }
-                    // Nothing to act on: the way forward is to start again.
-                    if !root.settings-open && root.action-hint == "" && root.query != "": Hint {
-                        label: "Clear";
-                        keys: ["Esc"];
-                        clicked => {
-                            root.nav("escape");
-                        }
-                    }
-                    if root.settings-open: Hint {
-                        label: root.recording ? "Cancel" : "Back";
-                        keys: ["Esc"];
-                        clicked => {
-                            if (root.recording) {
-                                root.stop-recording();
-                            } else {
-                                root.nav("escape");
-                            }
+                            root.quit();
                         }
                     }
                 }
             }
         }
 
-        // Drawn in the bar, but declared after everything else in the view so
-        // that Tab reaches it last: leaving is not what settings are for.
-        if root.settings-open: PushButton {
-            x: parent.width - Metrics.gutter - self.width;
-            y: (Metrics.bar - self.height) / 2;
-            text: "Quit Asyar Light";
-            clicked => {
-                root.quit();
+        if root.settings-open && root.currency-picking && root.currency-options.length > 0 && Theme.contrast: Rectangle {
+            property <length> list-height: root.currency-shown * root.option-height + 12px;
+            x: PickerAnchor.right - 264px - 2px;
+            y: (root.currency-above ? PickerAnchor.top - 4px - self.list-height : PickerAnchor.top + PickerAnchor.field-height + 4px) - 2px;
+            width: 264px + 4px;
+            height: self.list-height + 4px;
+            border-radius: 10px;
+            background: Theme.bg;
+        }
+
+        // The currency picker: codes that start with what is typed, with
+        // their names. Under the field, right-aligned to it, or over it
+        // when the window ends first.
+        if root.settings-open && root.currency-picking && root.currency-options.length > 0: picker := Rectangle {
+            property <length> option-height: root.option-height;
+            property <bool> above: root.currency-above;
+            width: 264px;
+            property <int> shown: root.currency-shown;
+            property <bool> more: root.currency-options.length > root.currency-shown;
+            height: self.shown * self.option-height + 12px;
+            x: PickerAnchor.right - self.width;
+            y: self.above ? PickerAnchor.top - 4px - self.height : PickerAnchor.top + PickerAnchor.field-height + 4px;
+            border-radius: 8px;
+            background: Theme.fill-flyout;
+            border-width: 1px;
+            border-color: Theme.contrast ? Theme.fg : Theme.line-strong;
+            drop-shadow-blur: Theme.contrast ? 0px : (self.above ? 6px : 24px);
+            drop-shadow-offset-y: self.above ? -1px : 8px;
+            // Contrast palettes draw no shadows: the edge does the lifting.
+            drop-shadow-color: Theme.contrast ? transparent : (Theme.dark ? #0000008c : #00000033);
+            accessible-role: list;
+            accessible-label: "Currencies";
+            option-list := Flickable {
+                x: 6px;
+                y: 6px;
+                width: parent.width - 12px - (parent.more ? 10px : 0px);
+                height: parent.shown * parent.option-height;
+                interactive: false;
+                content-height: root.currency-options.length * parent.option-height;
+                content-y: -root.currency-first * parent.option-height;
+            VerticalLayout {
+                for option[i] in root.currency-options: option-row := Rectangle {
+                    property <bool> picked: i == root.currency-pick;
+                    height: root.option-height;
+                    border-radius: Metrics.radius;
+                    background: self.picked ? (Theme.contrast ? Theme.accent : Theme.fill-selected) : (option-touch.has-hover ? Theme.fill-hover : transparent);
+                    border-width: Theme.contrast && !self.picked && option-touch.has-hover ? 1px : 0px;
+                    border-color: Theme.fg;
+                    accessible-role: list-item;
+                    accessible-label: option.code + ", " + option.name;
+                    accessible-item-selectable: true;
+                    accessible-item-selected: self.picked;
+                    accessible-action-default => {
+                        root.currency-chosen(option.code);
+                    }
+                    option-touch := TouchArea {
+                        // The wheel moves the five rows shown through the list.
+                        scroll-event(event) => {
+                            if (root.currency-options.length <= root.currency-shown) {
+                                return reject;
+                            }
+                            if (event.delta-y < 0) {
+                                root.currency-first = min(root.currency-first + 1, root.currency-options.length - root.currency-shown);
+                            } else if (event.delta-y > 0) {
+                                root.currency-first = max(root.currency-first - 1, 0);
+                            }
+                            if (root.currency-pick < root.currency-first) {
+                                root.currency-pick = root.currency-first;
+                                root.currency-highlighted(root.currency-pick);
+                            } else if (root.currency-pick > root.currency-first + root.currency-shown - 1) {
+                                root.currency-pick = root.currency-first + root.currency-shown - 1;
+                                root.currency-highlighted(root.currency-pick);
+                            }
+                            accept
+                        }
+                        clicked => {
+                            root.currency-chosen(option.code);
+                        }
+                    }
+
+                    if option-row.picked && !Theme.contrast: Rectangle {
+                        x: 0;
+                        y: (parent.height - self.height) / 2;
+                        width: 3px;
+                        height: 16px;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                    }
+
+                    // Codes start 14px in, on the typed text's edge, with room
+                    // after the selection marker.
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        Text {
+                            width: 36px;
+                            text: option.code;
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: option-row.picked && Theme.contrast ? Theme.on-accent : Theme.fg;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: option.name;
+                            font-size: 14px;
+                            color: option-row.picked && Theme.contrast ? Theme.on-accent : Theme.fg-muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
             }
+            }
+
+            // There are more than are shown: a lane on the right, its thumb
+            // saying where these rows are. Drag the thumb, click the lane or
+            // use the wheel over it; the highlight stays among the rows shown.
+            if picker.more: lane := Rectangle {
+                property <int> hidden: root.currency-options.length - root.currency-shown;
+                property <length> track: option-list.height - 4px;
+                property <length> thumb-height: max(16px, self.track * root.currency-shown / root.currency-options.length);
+                property <length> grab;
+                function scroll-to(y: length) {
+                    root.currency-first = max(0, min(self.hidden, round((y - 2px - self.grab) / max(1px, self.track - self.thumb-height) * self.hidden)));
+                    if (root.currency-pick < root.currency-first) {
+                        root.currency-pick = root.currency-first;
+                        root.currency-highlighted(root.currency-pick);
+                    } else if (root.currency-pick > root.currency-first + root.currency-shown - 1) {
+                        root.currency-pick = root.currency-first + root.currency-shown - 1;
+                        root.currency-highlighted(root.currency-pick);
+                    }
+                }
+                x: parent.width - 12px;
+                y: option-list.y;
+                width: 10px;
+                height: option-list.height;
+                lane-touch := TouchArea {
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down) {
+                            if (self.mouse-y >= lane-thumb.y && self.mouse-y <= lane-thumb.y + lane-thumb.height) {
+                                parent.grab = self.mouse-y - lane-thumb.y;
+                            } else {
+                                parent.grab = parent.thumb-height / 2;
+                                lane.scroll-to(self.mouse-y);
+                            }
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            lane.scroll-to(self.mouse-y);
+                        }
+                    }
+                    scroll-event(event) => {
+                        if (event.delta-y < 0) {
+                            root.currency-first = min(root.currency-first + 1, parent.hidden);
+                        } else if (event.delta-y > 0) {
+                            root.currency-first = max(root.currency-first - 1, 0);
+                        }
+                        if (root.currency-pick < root.currency-first) {
+                            root.currency-pick = root.currency-first;
+                            root.currency-highlighted(root.currency-pick);
+                        } else if (root.currency-pick > root.currency-first + root.currency-shown - 1) {
+                            root.currency-pick = root.currency-first + root.currency-shown - 1;
+                            root.currency-highlighted(root.currency-pick);
+                        }
+                        accept
+                    }
+                }
+
+                Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: 2px;
+                    width: 1px;
+                    height: parent.track;
+                    background: Theme.scroll-track;
+                }
+
+                lane-thumb := Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: 2px + (parent.track - self.height) * root.currency-first / parent.hidden;
+                    width: lane-touch.has-hover || lane-touch.pressed ? 4px : 3px;
+                    height: parent.thumb-height;
+                    border-radius: self.width / 2;
+                    background: Theme.scroll-thumb;
+                }
+            }
+        }
+
+        Text {
+            x: 0;
+            y: 0;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            text: root.announcement;
+            accessible-role: text;
+            accessible-label: root.announcement;
+            accessible-live-region: polite;
         }
     }
 }

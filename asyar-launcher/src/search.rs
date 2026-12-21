@@ -10,44 +10,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::apps::AppEntry;
 
-/// Built-in commands, matched alongside apps.
+/// Built-in commands, matched alongside apps. Quitting is not one of them:
+/// it takes the hotkey away, so it lives in settings and the tray menu,
+/// where it is chosen on purpose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Settings,
-    Quit,
 }
 
 impl Command {
-    pub const ALL: [Command; 2] = [Command::Settings, Command::Quit];
+    pub const ALL: [Command; 1] = [Command::Settings];
 
     pub fn id(self) -> &'static str {
         match self {
             Command::Settings => "asyar:settings",
-            Command::Quit => "asyar:quit",
         }
     }
 
     pub fn title(self) -> &'static str {
         match self {
             Command::Settings => "Asyar Light Settings",
-            Command::Quit => "Quit Asyar Light",
         }
     }
 
     pub fn keywords(self) -> &'static [&'static str] {
         match self {
             Command::Settings => &["settings", "preferences", "options", "hotkey", "config"],
-            Command::Quit => &["quit", "exit", "close"],
         }
     }
-}
-
-/// Something the user should deal with before anything else. The app pins
-/// these above the list; search never returns them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Notice {
-    /// The global hotkey could not be registered, so it does nothing.
-    HotkeyTaken,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,14 +45,13 @@ pub enum Item {
     Calc(CalcResult),
     App { id: String, name: String },
     Command(Command),
-    Notice(Notice),
 }
 
 impl Item {
-    /// Key used for usage tracking. Calculator answers and notices are not tracked.
+    /// Key used for usage tracking. Calculator answers are not tracked.
     pub fn usage_key(&self) -> Option<&str> {
         match self {
-            Item::Calc(_) | Item::Notice(_) => None,
+            Item::Calc(_) => None,
             Item::App { id, .. } => Some(id),
             Item::Command(c) => Some(c.id()),
         }
@@ -161,7 +150,6 @@ mod tests {
                 Item::Calc(c) => format!("= {}", c.value),
                 Item::App { name, .. } => name.clone(),
                 Item::Command(c) => c.title().to_string(),
-                Item::Notice(n) => format!("! {n:?}"),
             })
             .collect()
     }
@@ -215,21 +203,6 @@ mod tests {
     }
 
     #[test]
-    fn title_matches_outrank_both_commands_matched_by_keyword() {
-        let usage = HashMap::from([(
-            Command::Quit.id().to_owned(),
-            Usage {
-                count: 5,
-                last_used: 1_000,
-            },
-        )]);
-        // Neither command title contains a c.
-        let items = search("C", &[app("arc", "Arc")], &usage, vec![], 1_000);
-        let ids: Vec<_> = items.iter().filter_map(Item::usage_key).collect();
-        assert_eq!(ids, ["arc", "asyar:quit", "asyar:settings"]);
-    }
-
-    #[test]
     fn empty_query_lists_only_used_items() {
         assert!(search("", &sample(), &HashMap::new(), vec![], 0).is_empty());
         let mut usage = HashMap::new();
@@ -257,8 +230,8 @@ mod tests {
     fn commands_match_by_keyword() {
         let r = search("preferences", &sample(), &HashMap::new(), vec![], 0);
         assert_eq!(r, vec![Item::Command(Command::Settings)]);
-        let r = search("quit", &[], &HashMap::new(), vec![], 0);
-        assert_eq!(r, vec![Item::Command(Command::Quit)]);
+        // Quitting is chosen in settings or the tray, never stumbled on.
+        assert!(search("quit", &[], &HashMap::new(), vec![], 0).is_empty());
     }
 
     #[test]

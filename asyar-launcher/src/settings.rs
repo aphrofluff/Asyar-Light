@@ -121,6 +121,17 @@ pub fn currency_text(typed: &str) -> String {
         .to_ascii_uppercase()
 }
 
+/// What the field keeps while it is searched: letters, spaces and the
+/// punctuation currency names are written with, as typed, so a currency can
+/// be found by its name, pasted as displayed, as well as by its code.
+pub fn currency_query(typed: &str) -> String {
+    typed
+        .chars()
+        .filter(|c| c.is_alphabetic() || " -'.()".contains(*c))
+        .take(40)
+        .collect()
+}
+
 /// Judges a typed code. `has_rate` says whether a code can be converted.
 pub fn currency_entry(typed: &str, has_rate: impl Fn(&str) -> bool) -> CurrencyEntry {
     let code = currency_text(typed);
